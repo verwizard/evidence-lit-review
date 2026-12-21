@@ -8,6 +8,7 @@ import csv
 import html
 import io
 import json
+import os
 import re
 import sys
 import time
@@ -28,7 +29,10 @@ except ImportError:  # pragma: no cover
 ARXIV_HTML_BASE = "https://arxiv.org/html/"
 ARXIV_PDF_BASE = "https://arxiv.org/pdf/"
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
+CROSSREF_WORKS_URL = "https://api.crossref.org/works/"
+OPENALEX_WORKS_URL = "https://api.openalex.org/works"
 ATOM_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
+XML_TAG_RE = re.compile(r"<[^>]+>")
 
 ACL_PAGE_RE = re.compile(r"https?://aclanthology\.org/([A-Za-z0-9.\-_]+)/?$", re.IGNORECASE)
 PDF_HEADING_RE = re.compile(
@@ -76,7 +80,7 @@ def write_csv_rows(path: Path, fieldnames: list[str], rows: list[dict[str, objec
 def build_headers(mailto: str | None = None) -> dict[str, str]:
     contact = f" (mailto:{mailto})" if mailto else ""
     return {
-        "User-Agent": f"evidence-lit-review-fulltext/3.1.0{contact}",
+        "User-Agent": f"evidence-lit-review-fulltext/3.1.1{contact}",
         "Accept": "text/html, application/pdf, application/atom+xml;q=0.9, */*;q=0.8",
     }
 
@@ -141,10 +145,10 @@ class ArXivHTMLStructuredParser(HTMLParser):
         self._in_para = False
         self._para_buf: list[str] = []
 
-        self._figure_stack: list[str] = []  # "table" or "figure" or "other"
+        self._figure_stack: list[dict[str, object]] = []
         self._in_figcaption = False
         self._figcaption_buf: list[str] = []
-        self._pending_table_caption = ""
+        self._current_table_caption = ""
 
         self._table_depth = 0
         self._current_rows: list[list[str]] = []
@@ -181,12 +185,18 @@ class ArXivHTMLStructuredParser(HTMLParser):
 
         if t == "figure":
             if "ltx_table" in cls:
-                self._figure_stack.append("table")
-                self._pending_table_caption = ""
+                fig_kind = "table"
             elif "ltx_figure" in cls:
-                self._figure_stack.append("figure")
+                fig_kind = "figure"
             else:
-                self._figure_stack.append("other")
+                fig_kind = "other"
+            self._figure_stack.append(
+                {
+                    "kind": fig_kind,
+                    "table_start_idx": len(self.tables),
+                    "captions": [],
+                }
+            )
         elif t == "figcaption":
             self._in_figcaption = True
             self._figcaption_buf = []
@@ -194,6 +204,7 @@ class ArXivHTMLStructuredParser(HTMLParser):
             self._table_depth += 1
             if self._table_depth == 1:
                 self._current_rows = []
+                self._current_table_caption = ""
         elif t == "caption" and self._table_depth == 1:
             self._in_figcaption = True
             self._figcaption_buf = []
@@ -244,29 +255,34 @@ class ArXivHTMLStructuredParser(HTMLParser):
                 if len(self._current_rows) >= 2 and max_cols >= 2:
                     self.tables.append(
                         {
-                            "caption": self._pending_table_caption,
+                            "caption": self._current_table_caption,
                             "rows": self._current_rows,
                         }
                     )
                 self._current_rows = []
+                self._current_table_caption = ""
             self._table_depth -= 1
         elif t in {"figcaption", "caption"} and self._in_figcaption:
             cap_text = clean_ws("".join(self._figcaption_buf))
             self._in_figcaption = False
             self._figcaption_buf = []
             if cap_text:
-                fig_kind = self._figure_stack[-1] if self._figure_stack else ""
-                if fig_kind == "table" or t == "caption":
-                    if self.tables and not self.tables[-1]["caption"] and self._table_depth == 0:
-                        self.tables[-1]["caption"] = cap_text
-                    else:
-                        self._pending_table_caption = cap_text
-                elif fig_kind == "figure":
-                    self.figures.append(cap_text)
+                if t == "caption" and self._table_depth >= 1:
+                    self._current_table_caption = cap_text
+                elif self._figure_stack:
+                    frame = self._figure_stack[-1]
+                    if frame["kind"] == "table":
+                        frame["captions"].append(cap_text)
+                    elif frame["kind"] == "figure":
+                        self.figures.append(cap_text)
         elif t == "figure" and self._figure_stack:
-            kind = self._figure_stack.pop()
-            if kind == "table":
-                self._pending_table_caption = ""
+            frame = self._figure_stack.pop()
+            if frame["kind"] == "table" and frame["captions"]:
+                combined_cap = " ".join(str(c) for c in frame["captions"])
+                start_idx = int(frame["table_start_idx"])
+                for tbl in self.tables[start_idx:]:
+                    if not tbl.get("caption"):
+                        tbl["caption"] = combined_cap
         elif t == self._heading_tag:
             heading_text = clean_ws("".join(self._heading_buf))
             level = int(t[1])
@@ -596,12 +612,100 @@ def render_evidence_card(
     return "\n".join(lines).rstrip() + "\n"
 
 
+def normalize_doi(doi: str) -> str:
+    return re.sub(r"^https?://(?:dx\.)?doi\.org/", "", (doi or "").strip(), flags=re.IGNORECASE).strip()
+
+
+def reconstruct_openalex_abstract(inv_index: object) -> str:
+    if not isinstance(inv_index, dict) or not inv_index:
+        return ""
+    pos_to_word: dict[int, str] = {}
+    for word, positions in inv_index.items():
+        if isinstance(positions, list):
+            for pos in positions:
+                if isinstance(pos, int) and pos >= 0:
+                    pos_to_word[pos] = str(word)
+    if not pos_to_word:
+        return ""
+    return clean_ws(" ".join(pos_to_word[idx] for idx in sorted(pos_to_word)))
+
+
+def fetch_doi_abstract_fallback(
+    doi: str,
+    *,
+    headers: dict[str, str],
+    mailto: str | None,
+    timeout: float,
+) -> tuple[dict[str, object] | None, str | None, str | None]:
+    """Fetch official abstract for non-arXiv paywalled DOIs via Crossref -> OpenAlex fallback."""
+    clean = normalize_doi(doi)
+    if not clean or clean.lower().startswith("10.48550/arxiv."):
+        return None, None, "no_publisher_doi"
+
+    # 1. Crossref /works/{doi}
+    cr_params = {"mailto": mailto} if mailto else {}
+    cr_suffix = f"?{urllib.parse.urlencode(cr_params)}" if cr_params else ""
+    cr_url = f"{CROSSREF_WORKS_URL}{urllib.parse.quote(clean, safe='')}{cr_suffix}"
+    st, raw_bytes, _, _ = http_get_bytes(cr_url, headers=headers, timeout=timeout)
+    if st == 200 and raw_bytes:
+        try:
+            msg = json.loads(raw_bytes.decode("utf-8", errors="replace")).get("message") or {}
+        except json.JSONDecodeError:
+            msg = {}
+        raw_abs = str(msg.get("abstract") or "").strip()
+        if raw_abs:
+            abs_text = clean_ws(XML_TAG_RE.sub(" ", raw_abs))
+            titles = msg.get("title") or []
+            return (
+                {
+                    "title": clean_ws(str(titles[0] if titles else "")),
+                    "abstract": abs_text,
+                    "sections": [],
+                    "tables": [],
+                    "figures": [],
+                },
+                f"https://doi.org/{clean} (Crossref abstract)",
+                None,
+            )
+
+    # 2. OpenAlex /works/https://doi.org/{doi} (abstract_inverted_index)
+    oa_params: dict[str, str] = {}
+    if mailto:
+        oa_params["mailto"] = mailto
+    oa_key = os.environ.get("OPENALEX_API_KEY", "").strip()
+    if oa_key:
+        oa_params["api_key"] = oa_key
+    oa_suffix = f"?{urllib.parse.urlencode(oa_params)}" if oa_params else ""
+    oa_url = f"{OPENALEX_WORKS_URL}/https://doi.org/{urllib.parse.quote(clean, safe='')}{oa_suffix}"
+    st, raw_bytes, _, err = http_get_bytes(oa_url, headers=headers, timeout=timeout)
+    if st == 200 and raw_bytes:
+        try:
+            work = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            work = {}
+        abs_text = reconstruct_openalex_abstract(work.get("abstract_inverted_index"))
+        if abs_text:
+            return (
+                {
+                    "title": clean_ws(str(work.get("display_name") or work.get("title") or "")),
+                    "abstract": abs_text,
+                    "sections": [],
+                    "tables": [],
+                    "figures": [],
+                },
+                f"https://doi.org/{clean} (OpenAlex abstract)",
+                None,
+            )
+    return None, None, err or "no_abstract_in_crossref_or_openalex"
+
+
 def fetch_record_fulltext(
     row: dict[str, str],
     *,
     local_pdf_dir: Path | None,
     headers: dict[str, str],
     timeout: float,
+    mailto: str | None = None,
 ) -> dict[str, object]:
     """Fetch open full text via local PDF -> arXiv HTML -> remote open PDF -> arXiv abstract fallback."""
     doi = cell(row, "doi")
@@ -692,6 +796,24 @@ def fetch_record_fulltext(
             "parsed": {"sections": [], "tables": [], "figures": []},
             "note": fb_err or pdf_hint or "Unable to retrieve arXiv HTML or abstract.",
         }
+
+    # 5. Non-arXiv publisher DOI official abstract fallback (Crossref -> OpenAlex)
+    clean_doi = normalize_doi(doi)
+    if clean_doi and not clean_doi.lower().startswith("10.48550/arxiv."):
+        doi_parsed, doi_src, doi_err = fetch_doi_abstract_fallback(
+            clean_doi, headers=headers, mailto=mailto, timeout=timeout
+        )
+        if doi_parsed:
+            return {
+                "source_mode": "doi_abstract",
+                "suggested_full_text_status": "abstract_only",
+                "source_used": doi_src or f"https://doi.org/{clean_doi}",
+                "pdf_engine": None,
+                "parsed": doi_parsed,
+                "note": pdf_hint or "Paywalled/non-arXiv publisher DOI; retrieved official abstract metadata only (mark partial unless full PDF verified).",
+            }
+        if not pdf_hint and doi_err:
+            pdf_hint = f"No open full text; Crossref/OpenAlex abstract lookup returned: {doi_err}."
 
     return {
         "source_mode": "unavailable",
@@ -788,6 +910,7 @@ def main(argv: list[str] | None = None) -> int:
             local_pdf_dir=local_pdf_dir,
             headers=headers,
             timeout=args.timeout,
+            mailto=args.mailto,
         )
         parsed = result["parsed"]
         mode = str(result["source_mode"])

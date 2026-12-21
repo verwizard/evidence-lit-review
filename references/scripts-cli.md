@@ -39,7 +39,7 @@ python "<skill_dir>/scripts/lit_search.py" "<project_dir>" \
 
 # Mode C: Batch-upgrade published arXiv preprints in screening.csv to peer-reviewed versions
 python "<skill_dir>/scripts/lit_search.py" "<project_dir>" \
-  --upgrade-preprints [--dry-run] [--mailto "<you@example.edu>"]
+  --upgrade-preprints [--only-kept] [--records R01,R15] [--dry-run] [--mailto "<you@example.edu>"]
 
 # Mode D: Live bibliometrics enrichment (OpenAlex / Crossref citation counts + built-in CCF conference tiers)
 python "<skill_dir>/scripts/lit_search.py" "<project_dir>" \
@@ -47,7 +47,7 @@ python "<skill_dir>/scripts/lit_search.py" "<project_dir>" \
 ```
 
 - Deduplicates across existing `screening.csv` and across APIs by normalized DOI, base `arxiv_id`, `openreview_id`, and `>=0.92` normalized title similarity.
-- `--upgrade-preprints`: checks preprint rows in `screening.csv` against OpenAlex (falling back to Crossref on `429`), upgrades matching peer-reviewed venue/year/DOI/URL in place while preserving `record_id`, `arxiv_id`, `final_decision`, and `full_text_status` (runs before `--enrich-bibliometrics` when combined).
+- `--upgrade-preprints`: checks preprint rows in `screening.csv` against OpenAlex (falling back to Crossref on `429`), upgrades matching peer-reviewed venue/year/DOI/URL in place while preserving `record_id`, `arxiv_id`, `final_decision`, and `full_text_status` (runs before `--enrich-bibliometrics` when combined). Use `--only-kept` or `--records` during incremental updates; upgrades whose publication year exceeds `metadata.json` `[start_year, end_year]` are flagged with `"outside_window": true`.
 - Auto-excludes retracted/withdrawn records in Pass B (`final_decision = exclude`) so retracted papers never silently enter `evidence_table.csv`.
 - Detects optional `OPENALEX_API_KEY` and `S2_API_KEY` environment variables automatically; if keyless OpenAlex hits a shared-IP `HTTP 429` budget limit, `--query`, `--snowball-from` (backward DOI reference graph), and `--enrich-bibliometrics` automatically fall back to Crossref REST API.
 
@@ -115,7 +115,7 @@ python "<skill_dir>/scripts/fetch_open_fulltext.py" "<project_dir>" \
   [--force]
 ```
 
-- Resolves kept papers (or `--records` / `--all-candidates`) through a stdlib-first cascade: local PDF (`--local-pdf-dir`) → official `arxiv.org/html/<id>` (100% stdlib `HTMLParser` extracting section outlines, Markdown tables, figure captions, and bounded section excerpts) → open PDFs (ACL Anthology, OpenReview, arXiv PDF via optional installed `fitz`/`pypdf`/`PyPDF2`/`pdfplumber`) → arXiv API abstract/comment fallback.
+- Resolves kept papers (or `--records` / `--all-candidates`) through a stdlib-first cascade: local PDF (`--local-pdf-dir`) → official `arxiv.org/html/<id>` (100% stdlib `HTMLParser` extracting section outlines, figure-scoped Markdown tables, figure captions, and bounded section excerpts) → open PDFs (ACL Anthology, OpenReview, arXiv PDF via optional installed `fitz`/`pypdf`/`PyPDF2`/`pdfplumber`) → arXiv API abstract/comment fallback → Crossref/OpenAlex official abstract fallback for non-arXiv paywalled DOIs (`source_mode: "doi_abstract"`).
 - Writes per-paper Markdown cards to `<project_dir>/_fulltext_cache/<record_id>.md` plus `manifest.json`, and optionally fills `not_checked` `full_text_status` entries in `screening.csv` (`--update-screening-status`).
 
 ## 8. Schema-validated JSON/JSONL incremental upsert (`upsert_records.py`)

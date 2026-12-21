@@ -91,7 +91,7 @@ def normalize_title(title: str) -> str:
 def build_headers(mailto: str | None = None, s2_api_key: str | None = None) -> dict[str, str]:
     contact = f" (mailto:{mailto})" if mailto else ""
     headers = {
-        "User-Agent": f"evidence-lit-review-search/3.1.0{contact}",
+        "User-Agent": f"evidence-lit-review-search/3.1.1{contact}",
         "Accept": "application/json, application/atom+xml;q=0.9, */*;q=0.8",
     }
     if s2_api_key:
@@ -143,9 +143,17 @@ VENUE_MINOR_WORDS = {"a", "an", "and", "at", "by", "for", "from", "in", "of", "o
 
 
 def normalize_venue_casing(venue: str) -> str:
-    """Title-case all-lowercase OpenAlex venue strings (e.g. 'neural information processing systems')."""
-    v = (venue or "").strip()
-    if not v or v.lower() == "arxiv" or v != v.lower() or not any(ch.isalpha() for ch in v):
+    """Clean duplicated OpenAlex venue strings ('X - X') and title-case all-lowercase venues."""
+    v = re.sub(r"\s+", " ", (venue or "")).strip()
+    if not v or v.lower() == "arxiv":
+        return v
+    # Fold duplicated OpenAlex strings like "IEEE ... CVPR/Proceedings - IEEE ... CVPR/Proceedings"
+    if " - " in v:
+        left, right = v.split(" - ", 1)
+        if left.strip().lower() == right.strip().lower():
+            v = left.strip()
+    v = re.sub(r"/Proceedings$", "", v, flags=re.IGNORECASE).strip()
+    if v != v.lower() or not any(ch.isalpha() for ch in v):
         return v
     words = v.split()
     out: list[str] = []
@@ -1042,6 +1050,8 @@ def infer_venue_type_from_doc_type(doc_type: str, venue: str) -> str:
     v = (venue or "").lower()
     if "workshop" in dt or "workshop" in v:
         return "workshop"
+    if "journal" in dt or "proceedings of the acm on " in v or "proceedings of the ieee" in v:
+        return "journal"
     if "conference" in dt or "proceeding" in v:
         return "conference"
     if "preprint" in dt or v == "arxiv":
@@ -1235,15 +1245,24 @@ def upgrade_project_preprints(
     mailto: str | None,
     timeout: float,
     dry_run: bool = False,
+    only_kept: bool = False,
+    record_ids: set[str] | None = None,
+    start_year: int | None = None,
+    end_year: int | None = None,
 ) -> dict[str, object]:
     """Batch-check preprint rows in screening.csv against OpenAlex/Crossref and upgrade published versions in place."""
     sc_path = project / "screening.csv"
     screening = read_csv_rows(sc_path)
     oa_rate_limited = False
     checked = 0
-    upgrades: list[dict[str, str]] = []
+    upgrades: list[dict[str, object]] = []
 
     for row in screening:
+        rid = cell(row, "record_id")
+        if record_ids and rid not in record_ids:
+            continue
+        if only_kept and cell(row, "final_decision") != "keep":
+            continue
         dt = cell(row, "document_type").lower()
         venue = cell(row, "venue")
         doi = normalize_doi(cell(row, "doi"))
@@ -1321,6 +1340,12 @@ def upgrade_project_preprints(
         new_url = str(best_cand.get("source_url") or "").strip()
         new_or = str(best_cand.get("openreview_id") or "").strip()
 
+        outside_window = False
+        if new_year.isdigit():
+            yr_int = int(new_year)
+            if (start_year is not None and yr_int < start_year) or (end_year is not None and yr_int > end_year):
+                outside_window = True
+
         upgrades.append(
             {
                 "record_id": cell(row, "record_id"),
@@ -1332,6 +1357,7 @@ def upgrade_project_preprints(
                 "new_year": new_year,
                 "old_doi": old_doi,
                 "new_doi": new_doi,
+                "outside_window": outside_window,
             }
         )
 
@@ -1391,6 +1417,16 @@ def main(argv: list[str] | None = None) -> int:
         "--upgrade-preprints",
         action="store_true",
         help="Batch-check preprint rows in screening.csv against OpenAlex/Crossref and upgrade published versions in place",
+    )
+    parser.add_argument(
+        "--only-kept",
+        action="store_true",
+        help="Limit --upgrade-preprints to screening.csv rows with final_decision='keep'",
+    )
+    parser.add_argument(
+        "--records",
+        default=None,
+        help="Comma-separated record_ids to check during --upgrade-preprints (e.g. R01,R15)",
     )
     parser.add_argument(
         "--dry-run",
@@ -1649,12 +1685,17 @@ def main(argv: list[str] | None = None) -> int:
 
     upgrade_summary: dict[str, object] | None = None
     if args.upgrade_preprints:
+        target_rids = {tok.strip() for tok in (args.records or "").split(",") if tok.strip()} or None
         upgrade_summary = upgrade_project_preprints(
             project,
             headers=headers,
             mailto=args.mailto,
             timeout=args.timeout,
             dry_run=args.dry_run,
+            only_kept=args.only_kept,
+            record_ids=target_rids,
+            start_year=start_year,
+            end_year=end_year,
         )
 
     bib_summary: dict[str, int] | None = None

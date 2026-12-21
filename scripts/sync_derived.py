@@ -122,6 +122,8 @@ def infer_venue_type(doc_type: str, venue: str) -> str:
     v = (venue or "").lower()
     if "workshop" in dt or "workshop" in v:
         return "workshop"
+    if "journal" in dt or "proceedings of the acm on " in v or "proceedings of the ieee" in v:
+        return "journal"
     if "conference" in dt or "proceeding" in v:
         return "conference"
     if "preprint" in dt or v == "arxiv":

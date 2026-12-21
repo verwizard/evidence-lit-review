@@ -3010,5 +3010,199 @@ class UpgradePreprintsTests(unittest.TestCase):
             self.assertEqual(rows["R02"]["arxiv_id"], "2502.14902")
 
 
+class V311PolishRegressionTests(unittest.TestCase):
+    def test_v311_latexml_figure_scoped_table_captions_never_shift_across_figures(self) -> None:
+        sample_html = """<!doctype html>
+        <html><body>
+          <h1>Multi-Table Paper</h1>
+          <figure class="ltx_table">
+            <table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>
+          </figure>
+          <figure class="ltx_table">
+            <figcaption>Table 2: Bottom-captioned setup after an uncaptioned layout table.</figcaption>
+            <table><tr><th>Metric</th><th>Val</th></tr><tr><td>Acc</td><td>88.5</td></tr></table>
+          </figure>
+          <figure class="ltx_table">
+            <table><tr><th>Model</th><th>Score</th></tr><tr><td>Ours</td><td>94.2</td></tr></table>
+            <figcaption>Table 3: Main results with caption below table.</figcaption>
+          </figure>
+        </body></html>"""
+        parsed = fetch_open_fulltext.parse_arxiv_html(sample_html)
+        self.assertEqual(len(parsed["tables"]), 3)
+        self.assertEqual(parsed["tables"][0]["caption"], "")
+        self.assertIn("Table 2:", parsed["tables"][1]["caption"])
+        self.assertEqual(parsed["tables"][1]["rows"][1], ["Acc", "88.5"])
+        self.assertIn("Table 3:", parsed["tables"][2]["caption"])
+        self.assertEqual(parsed["tables"][2]["rows"][1], ["Ours", "94.2"])
+
+    def test_v311_non_arxiv_paywalled_doi_abstract_fallback_crossref_and_openalex(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "doi-abstract-fallback"
+            create_fixture(proj)
+            write_csv(
+                proj,
+                "screening.csv",
+                [
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R01",
+                        "study_id": "S01",
+                        "title": "IEEE RA-L Crossref Abstract Paper",
+                        "authors": "Alice Smith",
+                        "year": "2025",
+                        "venue": "IEEE Robotics and Automation Letters",
+                        "document_type": "journal paper",
+                        "doi": "10.1109/LRA.2025.100001",
+                        "full_text_status": "not_checked",
+                        "final_decision": "keep",
+                    },
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R02",
+                        "study_id": "S02",
+                        "title": "IEEE RA-L OpenAlex Inverted Abstract Paper",
+                        "authors": "Bob Chen",
+                        "year": "2025",
+                        "venue": "IEEE Robotics and Automation Letters",
+                        "document_type": "journal paper",
+                        "doi": "10.1109/LRA.2025.100002",
+                        "full_text_status": "not_checked",
+                        "final_decision": "keep",
+                    },
+                ],
+            )
+
+            def fake_bytes(url: str, **kwargs):
+                if "api.crossref.org/works/10.1109%2FLRA.2025.100001" in url:
+                    return 200, json.dumps(
+                        {
+                            "message": {
+                                "title": ["IEEE RA-L Crossref Abstract Paper"],
+                                "abstract": "<jats:p>We achieve 92.4% grasping success on real hardware.</jats:p>",
+                            }
+                        }
+                    ).encode("utf-8"), "application/json", None
+                if "api.crossref.org/works/10.1109%2FLRA.2025.100002" in url:
+                    return 200, json.dumps({"message": {"title": ["No Crossref Abstract"]}}).encode("utf-8"), "application/json", None
+                if "api.openalex.org/works/https://doi.org/10.1109%2FLRA.2025.100002" in url:
+                    return 200, json.dumps(
+                        {
+                            "display_name": "IEEE RA-L OpenAlex Inverted Abstract Paper",
+                            "abstract_inverted_index": {"Reconstructed": [0], "official": [1], "abstract.": [2]},
+                        }
+                    ).encode("utf-8"), "application/json", None
+                return 404, None, None, "not_found"
+
+            buf = io.StringIO()
+            with mock.patch.object(fetch_open_fulltext, "http_get_bytes", side_effect=fake_bytes), \
+                 mock.patch.object(fetch_open_fulltext, "detect_pdf_engine", return_value=None), \
+                 redirect_stdout(buf):
+                rc = fetch_open_fulltext.main([str(proj), "--update-screening-status"])
+
+            self.assertEqual(rc, 0)
+            manifest = json.loads(buf.getvalue())
+            self.assertEqual(manifest["summary"]["abstract_only"], 2)
+            self.assertIn("92.4% grasping success", (proj / "_fulltext_cache" / "R01.md").read_text(encoding="utf-8"))
+            self.assertIn("Reconstructed official abstract.", (proj / "_fulltext_cache" / "R02.md").read_text(encoding="utf-8"))
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sc_after = {r["record_id"]: r for r in csv.DictReader(handle)}
+            self.assertEqual(sc_after["R01"]["full_text_status"], "abstract_only")
+            self.assertEqual(sc_after["R02"]["full_text_status"], "abstract_only")
+
+    def test_v311_upgrade_preprints_only_kept_records_outside_window_and_duplicate_venue_fold(self) -> None:
+        self.assertEqual(
+            lit_search.normalize_venue_casing(
+                "IEEE Computer Society Conference on Computer Vision and Pattern Recognition/Proceedings"
+                " - IEEE Computer Society Conference on Computer Vision and Pattern Recognition/Proceedings"
+            ),
+            "IEEE Computer Society Conference on Computer Vision and Pattern Recognition",
+        )
+        with temporary_directory() as directory:
+            proj = Path(directory) / "upgrade-scoped"
+            create_fixture(proj)
+            meta = json.loads((proj / "metadata.json").read_text(encoding="utf-8"))
+            meta["start_year"] = 2024
+            meta["end_year"] = 2025
+            (proj / "metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+            write_csv(
+                proj,
+                "screening.csv",
+                [
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R01",
+                        "study_id": "S01",
+                        "title": "Kept Preprint Upgraded To 2026 Journal",
+                        "authors": "Alice Smith",
+                        "year": "2025",
+                        "venue": "arXiv",
+                        "document_type": "preprint",
+                        "doi": "10.48550/arXiv.2509.00001",
+                        "arxiv_id": "2509.00001",
+                        "final_decision": "keep",
+                    },
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R02",
+                        "study_id": "S02",
+                        "title": "Excluded Preprint Should Be Skipped",
+                        "authors": "Bob Chen",
+                        "year": "2025",
+                        "venue": "arXiv",
+                        "document_type": "preprint",
+                        "doi": "10.48550/arXiv.2509.00002",
+                        "arxiv_id": "2509.00002",
+                        "final_decision": "exclude",
+                    },
+                ],
+            )
+            queried: list[str] = []
+
+            def fake_http(url: str, **kwargs):
+                queried.append(url)
+                if "Kept+Preprint" in url:
+                    return 200, json.dumps(
+                        {
+                            "results": [
+                                {
+                                    "display_name": "Kept Preprint Upgraded To 2026 Journal",
+                                    "publication_year": 2026,
+                                    "type": "article",
+                                    "doi": "https://doi.org/10.1016/j.eswa.2026.999999",
+                                    "is_retracted": False,
+                                    "authorships": [{"author": {"display_name": "Alice Smith"}}],
+                                    "primary_location": {"source": {"display_name": "Expert Systems with Applications", "type": "journal"}},
+                                }
+                            ]
+                        }
+                    ), None
+                return 404, None, "not_found"
+
+            buf = io.StringIO()
+            with mock.patch.object(lit_search, "http_get_text", side_effect=fake_http), redirect_stdout(buf):
+                rc = lit_search.main([str(proj), "--upgrade-preprints", "--only-kept", "--dry-run"])
+            self.assertEqual(rc, 0)
+            upg = json.loads(buf.getvalue())["preprint_upgrades"]
+            self.assertEqual(upg["checked_preprints"], 1)
+            self.assertEqual(upg["upgraded_count"], 1)
+            self.assertTrue(upg["upgrades"][0]["outside_window"])
+            self.assertFalse(any("Excluded+Preprint" in u for u in queried))
+
+    def test_v311_pacm_journal_inference_and_corl_rss_ccf_full_names(self) -> None:
+        from scripts import sync_derived
+        from scripts.schema import match_ccf_conference_tier
+
+        self.assertEqual(
+            sync_derived.infer_venue_type("journal paper", "Proceedings of the ACM on Software Engineering"),
+            "journal",
+        )
+        self.assertEqual(
+            lit_search.infer_venue_type_from_doc_type("journal paper", "Proceedings of the ACM on Software Engineering"),
+            "journal",
+        )
+        self.assertEqual(match_ccf_conference_tier("Conference on Robot Learning", "conference")[0], "CCF-B")
+        self.assertEqual(match_ccf_conference_tier("Robotics: Science and Systems", "conference")[0], "CCF-B")
+
+
 if __name__ == "__main__":
     unittest.main()

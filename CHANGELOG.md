@@ -4,6 +4,17 @@ All notable changes to `evidence-lit-review` (formerly `lit-review-v2`) will be 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] - 2026-12-22
+
+### Added
+- **Non-arXiv paywalled DOI official abstract fallback (`scripts/fetch_open_fulltext.py`)**: Records carrying a publisher DOI without an `arxiv_id` or open PDF now automatically query Crossref (stripping JATS XML tags) and OpenAlex (`abstract_inverted_index`) to generate `_fulltext_cache/<record_id>.md` cards with `source_mode: "doi_abstract"` and `suggested_full_text_status: "abstract_only"`.
+- **Incremental scoping & window-boundary flag for `--upgrade-preprints` (`scripts/lit_search.py`)**: Added `--only-kept` and `--records R01,R15` flags to avoid rescanning excluded historical preprints during incremental updates, and added `"outside_window": true` annotations when an upgraded formal publication year falls outside the project's `[start_year, end_year]` window.
+- **Bilingual open-source documentation (`README.md` + `README.zh-CN.md`)**: Upgraded root `README.md` to international English with GitHub Actions CI badges, Mermaid architecture diagram, and verified `v2.1 → v3.1` blind-test benchmark table, paired with a synchronized `README.zh-CN.md`.
+
+### Fixed
+- **LaTeXML arXiv HTML table-caption off-by-one bug (`scripts/fetch_open_fulltext.py`)**: Scoped `<figcaption>` capture to per-`<figure class="ltx_table">` stack frames (`table_start_idx` + `captions`) and bound captions on `</figure>` close, preventing multi-table or bottom-captioned LaTeXML papers from shifting captions onto adjacent tables.
+- **Venue classification & OpenAlex duplicate venue cleanup (`scripts/sync_derived.py`, `scripts/lit_search.py`, `scripts/schema.py`)**: Prioritized explicit `journal` document types (and `Proceedings of the ACM on ...` / `Proceedings of the IEEE`) over generic `"proceedings"` substrings so PACM journals are classified as `journal`; folded duplicated OpenAlex `"X - X"` / trailing `/Proceedings` venue strings; added full names `Conference on Robot Learning` (CoRL) and `Robotics: Science and Systems` (RSS) to `CCF-B` rules.
+
 ## [3.1.0] - 2026-12-22
 
 ### Added

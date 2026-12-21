@@ -4,6 +4,13 @@ All notable changes to `evidence-lit-review` (formerly `lit-review-v2`) will be 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-22
+
+### Added
+- **Stdlib-first open full-text & Markdown table extractor (`scripts/fetch_open_fulltext.py`)**: Fetches kept or selected papers through a zero-dependency-first cascade (local `--local-pdf-dir` → official `arxiv.org/html/<id>` parsed via stdlib `HTMLParser` into section outlines, Markdown tables, figure captions, and bounded excerpts → open PDFs via optional installed `pymupdf`/`pypdf`/`PyPDF2`/`pdfplumber` → arXiv API abstract/comment fallback), writing structured evidence cards to `_fulltext_cache/<record_id>.md` + `manifest.json` with optional `--update-screening-status`.
+- **Schema-validated JSON/JSONL incremental CSV upsert CLI (`scripts/upsert_records.py`)**: Safely inserts or partially patches any of the 10 `v3.0` CSV tables by canonical primary key from JSON, JSONL, or `--stdin`, blocking column-name typos, validating controlled-vocabulary enums (`--strict-enums`), supporting `--dry-run`, and writing canonical UTF-8-BOM (`utf-8-sig`) CSVs across Windows/macOS/Linux.
+- **Batch preprint-to-published upgrade (`scripts/lit_search.py --upgrade-preprints`)**: Scans preprint rows in `screening.csv` against OpenAlex (with automatic Crossref fallback on `429`), upgrades verified peer-reviewed conference/journal matches (`>=0.92` title similarity + author surname overlap) in place while preserving `record_id`, `arxiv_id`, `final_decision`, and `full_text_status`, and supports `--dry-run` preview.
+
 ## [3.0.1] - 2026-12-21
 
 ### Fixed

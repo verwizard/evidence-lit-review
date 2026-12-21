@@ -1,4 +1,4 @@
-# Evidence Lit Review workflow (v3.0)
+# Evidence Lit Review workflow (v3.1)
 
 ## Project brief
 
@@ -13,7 +13,7 @@ Capture these fields before searching:
 - output format and optional project location;
 - supplied PDFs, DOI/arXiv/OpenReview records, or seed `.bib` references.
 
-The default mode is a **targeted evidence review**. Initialize the project with `scripts/init_review_project.py --ai-model "<model_id>"`, then build the candidate pool deterministically via `scripts/lit_search.py --query ...` (OpenAlex + arXiv + optional Semantic Scholar) and `--snowball-from ...` (backward references + forward citations), or `scripts/sync_derived.py --import-bib` for user-supplied `.bib` files (see [references/mcp-integration.md](mcp-integration.md) when academic MCP servers are connected). Record every search or snowball pass in `search_log.csv` with `search_method` and `records_exported_or_added`.
+The default mode is a **targeted evidence review**. Initialize the project with `scripts/init_review_project.py --ai-model "<model_id>"`, then build the candidate pool deterministically via `scripts/lit_search.py --query ...` (OpenAlex + arXiv + Crossref + optional Semantic Scholar), `--snowball-from ...` (backward references + forward citations), and `--upgrade-preprints` (to resolve published conference/journal editions of recalled arXiv preprints), or `scripts/sync_derived.py --import-bib` for user-supplied `.bib` files (see [references/mcp-integration.md](mcp-integration.md) when academic MCP servers are connected). Record every search or snowball pass in `search_log.csv` with `search_method` and `records_exported_or_added`.
 
 ## Two-stage screening (`screening.csv` as single bibliographic source)
 
@@ -23,6 +23,8 @@ The default mode is a **targeted evidence review**. Initialize the project with 
 - **Pass B** (`pass_a_decision = keep`) checks publication type, year window, method clarity, empirical results, duplicate/preprint version relationships (`version_relation`), retraction status (`lit_search.py` auto-excludes retracted/withdrawn records), and source checkability. Record `screening_reason` whenever `pass_b_decision = exclude`, and set `full_text_status` accurately (`full_text`, `partial_text`, `abstract_only`, `metadata_only`, or `not_checked`).
 
 ## Evidence extraction and quality red lines
+
+Before filling `evidence_table.csv`, run `scripts/fetch_open_fulltext.py <project_dir>` (add `--local-pdf-dir` if local PDFs were provided) to cache structured section outlines, Markdown tables, and figure captions in `_fulltext_cache/<record_id>.md`. Prefer `scripts/upsert_records.py <project_dir> --table <csv> --input <rows.json>` to patch `screening.csv`, `evidence_table.csv`, and synthesis matrices with schema/enum validation and UTF-8-BOM encoding rather than ad-hoc CSV writers.
 
 Fill the 21-column `evidence_table.csv` for every `final_decision = keep` record following five mandatory rules:
 

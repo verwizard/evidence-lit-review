@@ -1,8 +1,8 @@
-# Evidence Lit Review (`v3.0.0`)
+# Evidence Lit Review (`v3.1.0`)
 
-`evidence-lit-review`（原 `lit-review-v2`）是一个遵循开放 Agent Skills 规范（原生适配 Codex，同时兼容 Antigravity、Claude Code、Cursor 等宿主环境）的可追溯证据文献综述 Skill，面向 STEM、人工智能与实证研究深度优化。你提供研究主题和范围要求，Agent 负责多源学术检索与前后向引文滚雪球、两阶段筛选、提取逐篇分析证据、综合技术路线与异质性冲突、自动富集会议分级与被引频次、核验引文真伪与撤稿状态，并按 Cochrane-RAISE / PRISMA-trAIce 规范完成 AI 透明度披露与一致性门禁校验。
+`evidence-lit-review`（原 `lit-review-v2`）是一个遵循开放 Agent Skills 规范（原生适配 Codex，同时兼容 Antigravity、Claude Code、Cursor 等宿主环境）的可追溯证据文献综述 Skill，面向 STEM、人工智能与实证研究深度优化。你提供研究主题和范围要求，Agent 负责多源学术检索与前后向引文滚雪球、预印本自动升版、开放全文与主表结构化抽提、两阶段筛选、安全增量写入 21 列分析证据表、综合技术路线与异质性冲突、自动富集会议分级与被引频次、核验引文真伪与撤稿状态，并按 Cochrane-RAISE / PRISMA-trAIce 规范完成 AI 透明度披露与一致性门禁校验。
 
-本仓库全部 6 个 CLI 工具坚守 **100% Python 标准库零第三方依赖**（兼容 Python `3.8–3.12` 以及 Windows / macOS / Linux）。
+本仓库全部 8 个 CLI 工具坚守 **100% Python 标准库核心零强制第三方依赖**（兼容 Python `3.8–3.12` 以及 Windows / macOS / Linux；`fetch_open_fulltext.py` 在需要解析纯 PDF 时可自动复用本地已安装的 `pymupdf`/`pypdf`/`pdfplumber`）。
 
 ## 第一次使用，只需要做两件事
 
@@ -86,9 +86,11 @@ Agent 会新建一个独立的 `v3.0` 综述项目文件夹。建议优先查看
 - `SKILL.md`：Agent 执行文献综述的核心工作流规范与开放标准元数据。
 - `agents/openai.yaml`：Skill 在 Codex 界面中的显示名称与默认提示语。
 - `scripts/init_review_project.py`：创建 `v3.0` 综述项目骨架（支持 `--search-mode`、`--lang auto|zh|en`、`--ai-model` 与 UTF-8 BOM 编码）。
-- `scripts/lit_search.py`：零依赖多源检索（OpenAlex / arXiv / Semantic Scholar）、前后向引文滚雪球、四级去重、撤稿自动排除与 `--enrich-bibliometrics` 计量自动富集引擎。
+- `scripts/lit_search.py`：零依赖多源检索（OpenAlex / Crossref / arXiv / Semantic Scholar）、前后向引文滚雪球、四级去重、撤稿自动排除、`--upgrade-preprints` 预印本一键升版正式版与 `--enrich-bibliometrics` 计量自动富集引擎。
+- `scripts/fetch_open_fulltext.py`：标准库优先的开放全文抓取与结构化表格抽提工具（零依赖解析 `arxiv.org/html/` 章节大纲与 Markdown 主表，可选本地 `pymupdf`/`pypdf`/`pdfplumber` 兼容 ACL/PMLR/OpenReview 与本地 PDF）。
+- `scripts/upsert_records.py`：面向 10 张 `v3.0` 宽表的 JSON/JSONL 增量 Upsert 工具，支持主键合并、部分字段补丁、列名拼写拦截、枚举校验与跨平台 UTF-8 BOM 落盘。
 - `scripts/sync_derived.py`：确定性生成 `reference_map.csv`、`coverage_audit.csv`、`bibliometrics.csv` 基础分级行、`references.bib`、`references.csl.json` 与正文参考文献表，并支持 `--import-bib` 导入种子 `.bib`。
-- `scripts/verify_citations.py`：级联查询 arXiv / Crossref / OpenAlex / OpenReview 核验引文真实性与撤稿状态。
+- `scripts/verify_citations.py`：级联查询 Crossref / OpenAlex / arXiv / OpenReview 核验正式出版 DOI 与引文真实性及撤稿状态。
 - `scripts/review_lint.py`：结构、词表、跨表一致性、反敷衍与 Cochrane-RAISE / PRISMA-trAIce 披露校验（支持 `--strict` 严格门禁）。
 - `scripts/migrate_v2_to_v3.py`：将旧版 `lit-review-v2`（`v2.0`–`v2.2`）项目一键无损迁移至 `v3.0` 结构。
 - `scripts/schema.py`：统一定义 `v3.0` 10 表 Schema、受控枚举词表、CCF 分级规则与披露辅助函数。
@@ -111,11 +113,16 @@ python "$SkillDir\scripts\init_review_project.py" `
   --end-year <end-year> `
   --ai-model "codex-agent"
 
-# 2. 多源学术检索与前后向引文滚雪球（或使用 sync_derived.py --import-bib 导入已有 .bib）
+# 2. 多源学术检索、引文滚雪球与预印本升版（或使用 sync_derived.py --import-bib 导入已有 .bib）
 python "$SkillDir\scripts\lit_search.py" "D:\review-project" --query "your search keywords" --sources openalex,arxiv
 python "$SkillDir\scripts\lit_search.py" "D:\review-project" --snowball-from "R01,R02" --direction both
+python "$SkillDir\scripts\lit_search.py" "D:\review-project" --upgrade-preprints --mailto "you@example.edu"
 
-# 3. 完成筛选、证据提取与正文撰写后：自动富集计量指标、同步派生表、核验引文并运行严格 lint
+# 3. 批量抽取开放全文与 Markdown 主表，并通过 JSON 安全写入宽表
+python "$SkillDir\scripts\fetch_open_fulltext.py" "D:\review-project" --update-screening-status
+python "$SkillDir\scripts\upsert_records.py" "D:\review-project" --table evidence_table.csv --input "D:\review-project\batch.json" --strict-enums
+
+# 4. 完成筛选、证据提取与正文撰写后：自动富集计量指标、同步派生表、核验引文并运行严格 lint
 python "$SkillDir\scripts\lit_search.py" "D:\review-project" --enrich-bibliometrics --mailto "you@example.edu"
 python "$SkillDir\scripts\sync_derived.py" "D:\review-project" --assign-missing-refs
 python "$SkillDir\scripts\verify_citations.py" "D:\review-project" --mailto "you@example.edu"

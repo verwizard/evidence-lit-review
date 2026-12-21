@@ -158,6 +158,8 @@ class SkillSpecTests(unittest.TestCase):
         for script_name in (
             "scripts/init_review_project.py",
             "scripts/lit_search.py",
+            "scripts/fetch_open_fulltext.py",
+            "scripts/upsert_records.py",
             "scripts/sync_derived.py",
             "scripts/verify_citations.py",
             "scripts/review_lint.py",

@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -83,13 +84,14 @@ def base_arxiv_id(arxiv_id: str) -> str:
 
 
 def normalize_title(title: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\u4e00-\u9fff\s]", " ", (title or "").lower())).strip()
+    folded = "".join(ch for ch in unicodedata.normalize("NFKD", title or "") if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\u4e00-\u9fff\s]", " ", folded.lower())).strip()
 
 
 def build_headers(mailto: str | None = None, s2_api_key: str | None = None) -> dict[str, str]:
     contact = f" (mailto:{mailto})" if mailto else ""
     headers = {
-        "User-Agent": f"evidence-lit-review-search/3.0.1{contact}",
+        "User-Agent": f"evidence-lit-review-search/3.1.0{contact}",
         "Accept": "application/json, application/atom+xml;q=0.9, */*;q=0.8",
     }
     if s2_api_key:
@@ -1195,6 +1197,174 @@ def enrich_project_bibliometrics(
     }
 
 
+def _first_author_surname(authors: str) -> str:
+    if not authors:
+        return ""
+    first = re.split(r"[;]|(?:\band\b)", authors, maxsplit=1)[0].strip()
+    if "," in first:
+        return normalize_title(first.split(",", 1)[0])
+    parts = first.split()
+    return normalize_title(parts[-1]) if parts else ""
+
+
+def _author_surnames_overlap(existing_authors: str, cand_authors: str) -> bool:
+    s1 = _first_author_surname(existing_authors)
+    if not s1 or not cand_authors:
+        return True
+    cand_norm = normalize_title(cand_authors)
+    return s1 in cand_norm.split()
+
+
+def _is_peer_reviewed_candidate(cand: dict[str, object]) -> bool:
+    if cand.get("is_retracted"):
+        return False
+    dt = str(cand.get("document_type") or "").strip().lower()
+    if dt not in {"conference paper", "journal paper", "book chapter"}:
+        return False
+    venue = str(cand.get("venue") or "").strip()
+    doi = normalize_doi(str(cand.get("doi") or "")).lower()
+    has_peer_venue = bool(venue) and venue.lower() != "arxiv"
+    has_pub_doi = bool(doi) and not doi.startswith("10.48550/arxiv.")
+    return has_peer_venue or has_pub_doi
+
+
+def upgrade_project_preprints(
+    project: Path,
+    *,
+    headers: dict[str, str],
+    mailto: str | None,
+    timeout: float,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    """Batch-check preprint rows in screening.csv against OpenAlex/Crossref and upgrade published versions in place."""
+    sc_path = project / "screening.csv"
+    screening = read_csv_rows(sc_path)
+    oa_rate_limited = False
+    checked = 0
+    upgrades: list[dict[str, str]] = []
+
+    for row in screening:
+        dt = cell(row, "document_type").lower()
+        venue = cell(row, "venue")
+        doi = normalize_doi(cell(row, "doi"))
+        is_preprint = dt == "preprint" or venue.lower() == "arxiv" or doi.lower().startswith("10.48550/arxiv.")
+        if not is_preprint:
+            continue
+        title = cell(row, "title")
+        if not title:
+            continue
+        checked += 1
+        norm_t = normalize_title(title)
+        authors = cell(row, "authors")
+
+        best_cand: dict[str, object] | None = None
+        best_sim = 0.0
+        matched_via = ""
+
+        # 1. OpenAlex title search
+        if not oa_rate_limited:
+            t_params = _oa_params({"search": title, "per-page": "5"}, mailto)
+            st, body, _ = http_get_text(
+                f"{OPENALEX_WORKS_URL}?{urllib.parse.urlencode(t_params)}",
+                headers=headers,
+                timeout=timeout,
+            )
+            if st == 429:
+                oa_rate_limited = True
+            elif st == 200 and body:
+                try:
+                    works = json.loads(body).get("results") or []
+                except json.JSONDecodeError:
+                    works = []
+                for w in works:
+                    cand = parse_openalex_work(w)
+                    if not cand or not _is_peer_reviewed_candidate(cand):
+                        continue
+                    sim = SequenceMatcher(None, norm_t, normalize_title(str(cand["title"]))).ratio()
+                    if sim >= 0.92 and sim > best_sim and _author_surnames_overlap(authors, str(cand.get("authors") or "")):
+                        best_cand = cand
+                        best_sim = sim
+                        matched_via = "OpenAlex"
+
+        # 2. Crossref bibliographic fallback when OpenAlex had no peer-reviewed hit or hit 429
+        if best_cand is None:
+            cr_items, _, _ = search_crossref(
+                title,
+                start_year=None,
+                end_year=None,
+                max_results=5,
+                sort_by="relevance",
+                headers=headers,
+                mailto=mailto,
+                timeout=timeout,
+            )
+            for cand in cr_items:
+                if not _is_peer_reviewed_candidate(cand):
+                    continue
+                sim = SequenceMatcher(None, norm_t, normalize_title(str(cand["title"]))).ratio()
+                if sim >= 0.92 and sim > best_sim and _author_surnames_overlap(authors, str(cand.get("authors") or "")):
+                    best_cand = cand
+                    best_sim = sim
+                    matched_via = "Crossref"
+
+        if best_cand is None:
+            continue
+
+        old_venue = venue
+        old_doi = cell(row, "doi")
+        new_venue = str(best_cand.get("venue") or "").strip()
+        new_dt = str(best_cand.get("document_type") or "").strip()
+        new_year = str(best_cand.get("year") or "").strip()
+        new_doi = normalize_doi(str(best_cand.get("doi") or ""))
+        if new_doi.lower().startswith("10.48550/arxiv."):
+            new_doi = ""
+        new_url = str(best_cand.get("source_url") or "").strip()
+        new_or = str(best_cand.get("openreview_id") or "").strip()
+
+        upgrades.append(
+            {
+                "record_id": cell(row, "record_id"),
+                "matched_via": matched_via,
+                "title_similarity": f"{best_sim:.3f}",
+                "old_venue": old_venue,
+                "new_venue": new_venue,
+                "new_document_type": new_dt,
+                "new_year": new_year,
+                "old_doi": old_doi,
+                "new_doi": new_doi,
+            }
+        )
+
+        if not dry_run:
+            ax_existing, _ = extract_arxiv_and_openreview(old_doi, cell(row, "source_url"), cell(row, "arxiv_id"), "")
+            if ax_existing and not cell(row, "arxiv_id"):
+                row["arxiv_id"] = base_arxiv_id(ax_existing)
+            if new_venue:
+                row["venue"] = new_venue
+            if new_dt:
+                row["document_type"] = new_dt
+            if new_year:
+                row["year"] = new_year
+            row["doi"] = new_doi
+            if new_or and not cell(row, "openreview_id"):
+                row["openreview_id"] = new_or
+            if new_url:
+                row["source_url"] = new_url
+            note = "upgraded via --upgrade-preprints"
+            if note not in cell(row, "candidate_source"):
+                row["candidate_source"] = f"{cell(row, 'candidate_source')}; {note}".strip("; ")
+
+    if upgrades and not dry_run:
+        write_csv_rows(sc_path, CSV_SCHEMAS["screening.csv"], screening)
+
+    return {
+        "dry_run": dry_run,
+        "checked_preprints": checked,
+        "upgraded_count": len(upgrades),
+        "upgrades": upgrades,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1218,6 +1388,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Snowball traversal direction (default: both)",
     )
     parser.add_argument(
+        "--upgrade-preprints",
+        action="store_true",
+        help="Batch-check preprint rows in screening.csv against OpenAlex/Crossref and upgrade published versions in place",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview --upgrade-preprints matches without modifying screening.csv",
+    )
+    parser.add_argument(
         "--enrich-bibliometrics",
         action="store_true",
         help="Auto-populate bibliometrics.csv for kept studies with OpenAlex citation counts and CCF tiers",
@@ -1230,8 +1410,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=25.0, help="Per-request HTTP timeout in seconds (default: 25.0)")
     args = parser.parse_args(argv)
 
-    if not any((args.query, args.snowball_from, args.enrich_bibliometrics)):
-        raise SystemExit("Specify at least one action: --query, --snowball-from, or --enrich-bibliometrics")
+    if not any((args.query, args.snowball_from, args.upgrade_preprints, args.enrich_bibliometrics)):
+        raise SystemExit(
+            "Specify at least one action: --query, --snowball-from, --upgrade-preprints, or --enrich-bibliometrics"
+        )
 
     project = Path(args.project_dir).expanduser().resolve()
     if not project.is_dir():
@@ -1465,18 +1647,30 @@ def main(argv: list[str] | None = None) -> int:
             metadata["exclude_count"] = sum(1 for r in screening if cell(r, "final_decision") == "exclude")
             meta_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    upgrade_summary: dict[str, object] | None = None
+    if args.upgrade_preprints:
+        upgrade_summary = upgrade_project_preprints(
+            project,
+            headers=headers,
+            mailto=args.mailto,
+            timeout=args.timeout,
+            dry_run=args.dry_run,
+        )
+
     bib_summary: dict[str, int] | None = None
     if args.enrich_bibliometrics:
         bib_summary = enrich_project_bibliometrics(
             project, headers=headers, mailto=args.mailto, timeout=args.timeout
         )
 
-    record_verification_tool(meta_path, "lit_search.py")
+    if not args.dry_run:
+        record_verification_tool(meta_path, "lit_search.py")
     output = {
         "project_dir": str(project),
         "candidates_added": total_added,
         "total_screening_rows": len(screening),
         "searches": actions_report,
+        "preprint_upgrades": upgrade_summary,
         "bibliometrics": bib_summary,
     }
     print(json.dumps(output, ensure_ascii=False, indent=2))

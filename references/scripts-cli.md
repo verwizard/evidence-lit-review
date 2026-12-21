@@ -1,6 +1,6 @@
-# Script CLI Reference (v3.0)
+# Script CLI Reference (v3.1)
 
-All 6 helper scripts use **100% Python standard library** (`Python >= 3.8`, zero third-party packages) and run from any working directory via `<skill_dir>/scripts/<script_name>.py`. Skip these scripts for short inline `<5`-paper questions that do not need a persisted project folder.
+All 8 helper scripts use **100% Python standard library** (`Python >= 3.8`, zero mandatory third-party packages; `fetch_open_fulltext.py` optionally detects local `pymupdf`/`pypdf`/`pdfplumber` for PDF parsing) and run from any working directory via `<skill_dir>/scripts/<script_name>.py`. Skip these scripts for short inline `<5`-paper questions that do not need a persisted project folder.
 
 ## 1. Initialize a blank v3 project (`init_review_project.py`)
 
@@ -37,12 +37,17 @@ python "<skill_dir>/scripts/lit_search.py" "<project_dir>" \
   [--direction both|backward|forward] \
   [--max-results 20] [--mailto "<you@example.edu>"]
 
-# Mode C: Live bibliometrics enrichment (OpenAlex / Crossref citation counts + built-in CCF conference tiers)
+# Mode C: Batch-upgrade published arXiv preprints in screening.csv to peer-reviewed versions
+python "<skill_dir>/scripts/lit_search.py" "<project_dir>" \
+  --upgrade-preprints [--dry-run] [--mailto "<you@example.edu>"]
+
+# Mode D: Live bibliometrics enrichment (OpenAlex / Crossref citation counts + built-in CCF conference tiers)
 python "<skill_dir>/scripts/lit_search.py" "<project_dir>" \
   --enrich-bibliometrics [--mailto "<you@example.edu>"]
 ```
 
 - Deduplicates across existing `screening.csv` and across APIs by normalized DOI, base `arxiv_id`, `openreview_id`, and `>=0.92` normalized title similarity.
+- `--upgrade-preprints`: checks preprint rows in `screening.csv` against OpenAlex (falling back to Crossref on `429`), upgrades matching peer-reviewed venue/year/DOI/URL in place while preserving `record_id`, `arxiv_id`, `final_decision`, and `full_text_status` (runs before `--enrich-bibliometrics` when combined).
 - Auto-excludes retracted/withdrawn records in Pass B (`final_decision = exclude`) so retracted papers never silently enter `evidence_table.csv`.
 - Detects optional `OPENALEX_API_KEY` and `S2_API_KEY` environment variables automatically; if keyless OpenAlex hits a shared-IP `HTTP 429` budget limit, `--query`, `--snowball-from` (backward DOI reference graph), and `--enrich-bibliometrics` automatically fall back to Crossref REST API.
 
@@ -94,3 +99,36 @@ python "<skill_dir>/scripts/migrate_v2_to_v3.py" "<v2_project_dir>" \
 ```
 
 - Backfills bibliographic fields from `v2` `evidence_table.csv` into `screening.csv`, extracts `arxiv_id`/`openreview_id`, trims `evidence_table.csv` to 21 columns, upgrades `search_log.csv`/`comparison_matrix.csv`/`bibliometrics.csv`, deletes obsolete `claim_confidence.csv`, normalizes legacy enums (`higher` → `high`), adds `schema_version: "3.0"` + `ai_assistance_disclosure`, and runs `sync_derived.py`.
+
+## 7. Fetch open full text & extract structured tables (`fetch_open_fulltext.py`)
+
+```bash
+python "<skill_dir>/scripts/fetch_open_fulltext.py" "<project_dir>" \
+  [--records R01,R02] \
+  [--all-candidates] \
+  [--local-pdf-dir "<pdf_folder>"] \
+  [--output-dir "<cache_dir>"] \
+  [--max-chars-per-section 3500] \
+  [--tables-only] \
+  [--section-filter "experiment|result|ablation|limitation"] \
+  [--update-screening-status] \
+  [--force]
+```
+
+- Resolves kept papers (or `--records` / `--all-candidates`) through a stdlib-first cascade: local PDF (`--local-pdf-dir`) → official `arxiv.org/html/<id>` (100% stdlib `HTMLParser` extracting section outlines, Markdown tables, figure captions, and bounded section excerpts) → open PDFs (ACL Anthology, OpenReview, arXiv PDF via optional installed `fitz`/`pypdf`/`PyPDF2`/`pdfplumber`) → arXiv API abstract/comment fallback.
+- Writes per-paper Markdown cards to `<project_dir>/_fulltext_cache/<record_id>.md` plus `manifest.json`, and optionally fills `not_checked` `full_text_status` entries in `screening.csv` (`--update-screening-status`).
+
+## 8. Schema-validated JSON/JSONL incremental upsert (`upsert_records.py`)
+
+```bash
+python "<skill_dir>/scripts/upsert_records.py" "<project_dir>" \
+  --table evidence_table.csv \
+  (--input "<rows.json|rows.jsonl>" | --stdin) \
+  [--mode upsert|append|replace] \
+  [--strict-enums] \
+  [--ignore-unknown-columns] \
+  [--dry-run]
+```
+
+- Upserts JSON objects, arrays, `{"rows": [...]}` wrappers, or JSONL lines into any of the 10 `v3.0` CSV tables by canonical primary key, preserving untouched columns during partial-patch updates.
+- Rejects typos in column names by default, validates controlled-vocabulary enums (`--strict-enums` fails on invalid values), and writes canonical UTF-8-BOM (`utf-8-sig`) CSV cleanly on Windows/macOS/Linux.

@@ -16,7 +16,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from scripts import lit_search, verify_citations
+from scripts import fetch_open_fulltext, lit_search, upsert_records, verify_citations
 from scripts.review_lint import refs_in, scan_citations
 from scripts.schema import CSV_SCHEMAS, OPTIONAL_FILES, SCHEMA_VERSION, default_ai_disclosure
 
@@ -2647,6 +2647,367 @@ class PreReleaseP0RegressionTests(unittest.TestCase):
             self.assertTrue(
                 any("identical sensitivity_without_partial" in i["message"] for i in rep_partial["issues"])
             )
+
+
+class FetchOpenFulltextTests(unittest.TestCase):
+    def test_arxiv_html_parser_extracts_sections_markdown_tables_and_figures(self) -> None:
+        sample_html = """<!doctype html>
+        <html>
+          <head><title>GraphRAG Test Paper</title><style>.x{color:red;}</style></head>
+          <body>
+            <nav><p>Navigation Noise</p></nav>
+            <h1>GraphRAG: Structured Multi-Hop Retrieval</h1>
+            <div class="ltx_abstract"><p>We propose a linear memory graph for multi-hop QA.</p></div>
+            <h2>1 Introduction</h2>
+            <p>Multi-hop QA requires bridge entity discovery across documents.</p>
+            <h2>2 Experiments</h2>
+            <p>We evaluate on MuSiQue and 2WikiMultiHopQA.</p>
+            <figure class="ltx_table">
+              <figcaption>Table 1: Main comparison on MuSiQue (1,000 questions).</figcaption>
+              <table>
+                <tr><th>Method</th><th>R@5</th><th>F1</th></tr>
+                <tr><td>Dense RAG</td><td>49.2</td><td>35.1</td></tr>
+                <tr><td>GraphRAG</td><td>74.7</td><td>48.6</td></tr>
+              </table>
+            </figure>
+            <figure class="ltx_figure">
+              <figcaption>Figure 1: Architecture overview of the memory graph.</figcaption>
+            </figure>
+            <h2>References</h2>
+            <p>Ref 1 should be stripped.</p>
+          </body>
+        </html>"""
+        parsed = fetch_open_fulltext.parse_arxiv_html(sample_html)
+        self.assertEqual(parsed["title"], "GraphRAG: Structured Multi-Hop Retrieval")
+        self.assertIn("linear memory graph", parsed["abstract"])
+        headings = [s["heading"] for s in parsed["sections"]]
+        self.assertEqual(headings, ["1 Introduction", "2 Experiments"])
+        self.assertEqual(len(parsed["tables"]), 1)
+        self.assertIn("Table 1:", parsed["tables"][0]["caption"])
+        md_tbl = fetch_open_fulltext.render_markdown_table(parsed["tables"][0]["rows"])
+        self.assertIn("| GraphRAG | 74.7 | 48.6 |", md_tbl)
+        self.assertEqual(len(parsed["figures"]), 1)
+        self.assertIn("Architecture overview", parsed["figures"][0])
+
+    def test_fetch_cli_caches_cards_updates_screening_status_and_handles_abstract_fallback(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "fetch-cli"
+            create_fixture(proj)
+            write_csv(
+                proj,
+                "screening.csv",
+                [
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R01",
+                        "study_id": "S01",
+                        "title": "Open HTML Paper",
+                        "authors": "Alice Smith",
+                        "year": "2025",
+                        "venue": "NeurIPS",
+                        "arxiv_id": "2501.00001",
+                        "full_text_status": "not_checked",
+                        "final_decision": "keep",
+                    },
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R02",
+                        "study_id": "S02",
+                        "title": "Legacy Paper Without HTML",
+                        "authors": "Bob Chen",
+                        "year": "2024",
+                        "venue": "arXiv",
+                        "arxiv_id": "2401.00002",
+                        "full_text_status": "not_checked",
+                        "final_decision": "keep",
+                    },
+                ],
+            )
+
+            def fake_bytes(url: str, **kwargs):
+                if "arxiv.org/html/2501.00001" in url:
+                    html_doc = (
+                        "<html><body><h1>Open HTML Paper</h1>"
+                        "<div class='ltx_abstract'><p>Abstract text.</p></div>"
+                        "<h2>1 Method</h2><p>Method details here.</p>"
+                        "<figure class='ltx_table'><figcaption>Table 1: Results</figcaption>"
+                        "<table><tr><th>Model</th><th>Score</th></tr><tr><td>Ours</td><td>91.2</td></tr></table>"
+                        "</figure></body></html>"
+                    ).encode("utf-8")
+                    return 200, html_doc, "text/html", None
+                if "arxiv.org/html/2401.00002" in url:
+                    return 404, None, None, "not_found"
+                if "export.arxiv.org/api/query?id_list=2401.00002" in url:
+                    xml_doc = (
+                        '<?xml version="1.0" encoding="UTF-8"?>'
+                        '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">'
+                        "<entry><title>Legacy Paper Without HTML</title>"
+                        "<summary>Fallback abstract from arXiv API.</summary>"
+                        "<arxiv:comment>Accepted to ICML 2024</arxiv:comment>"
+                        "</entry></feed>"
+                    ).encode("utf-8")
+                    return 200, xml_doc, "application/atom+xml", None
+                return 404, None, None, "not_found"
+
+            buf = io.StringIO()
+            with mock.patch.object(fetch_open_fulltext, "http_get_bytes", side_effect=fake_bytes), \
+                 mock.patch.object(fetch_open_fulltext, "detect_pdf_engine", return_value=None), \
+                 redirect_stdout(buf):
+                rc = fetch_open_fulltext.main([str(proj), "--update-screening-status"])
+
+            self.assertEqual(rc, 0)
+            manifest = json.loads(buf.getvalue())
+            self.assertEqual(manifest["summary"]["full_text"], 1)
+            self.assertEqual(manifest["summary"]["abstract_only"], 1)
+            r01_card = (proj / "_fulltext_cache" / "R01.md").read_text(encoding="utf-8")
+            r02_card = (proj / "_fulltext_cache" / "R02.md").read_text(encoding="utf-8")
+            self.assertIn("| Ours | 91.2 |", r01_card)
+            self.assertIn("Accepted to ICML 2024", r02_card)
+
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sc_after = {r["record_id"]: r for r in csv.DictReader(handle)}
+            self.assertEqual(sc_after["R01"]["full_text_status"], "full_text")
+            self.assertEqual(sc_after["R02"]["full_text_status"], "abstract_only")
+            meta_after = json.loads((proj / "metadata.json").read_text(encoding="utf-8"))
+            self.assertIn("fetch_open_fulltext.py", meta_after["ai_assistance_disclosure"]["verification_tools_run"])
+
+
+class UpsertRecordsTests(unittest.TestCase):
+    def test_upsert_partial_patch_jsonl_strict_enums_unknown_col_and_dry_run(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "upsert-test"
+            create_fixture(proj)
+
+            # 1. Partial patch on R01 preserves title/authors/doi while updating pass_a_reason, plus inserts R02 via JSONL
+            jsonl_path = proj / "patch.jsonl"
+            jsonl_path.write_text(
+                json.dumps({"record_id": "R01", "pass_a_reason": "Updated via upsert"}) + "\n"
+                + json.dumps({
+                    "record_id": "R02",
+                    "study_id": "S02",
+                    "title": "中文测试文献",
+                    "authors": "Zhang Wei",
+                    "year": "2026",
+                    "final_decision": "keep",
+                }, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            # Dry-run should not mutate file
+            rc_dry, rep_dry = upsert_records.upsert_table(
+                proj,
+                table="screening.csv",
+                incoming=upsert_records.parse_input_records(jsonl_path.read_text(encoding="utf-8")),
+                dry_run=True,
+            )
+            self.assertEqual(rc_dry, 0)
+            self.assertEqual(rep_dry["updated"], 1)
+            self.assertEqual(rep_dry["inserted"], 1)
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                self.assertEqual(len(list(csv.DictReader(handle))), 1)
+
+            # Real CLI write
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(PACKAGE_ROOT / "scripts" / "upsert_records.py"),
+                    str(proj),
+                    "--table",
+                    "screening.csv",
+                    "--input",
+                    str(jsonl_path),
+                    "--strict-enums",
+                ],
+                cwd=PACKAGE_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            out = json.loads(res.stdout)
+            self.assertEqual(out["updated"], 1)
+            self.assertEqual(out["inserted"], 1)
+            # Verify UTF-8 BOM + preserved original title on R01
+            raw_bytes = (proj / "screening.csv").read_bytes()
+            self.assertTrue(raw_bytes.startswith(b"\xef\xbb\xbf"))
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                rows = {r["record_id"]: r for r in csv.DictReader(handle)}
+            self.assertEqual(rows["R01"]["title"], "Fixture study")
+            self.assertEqual(rows["R01"]["pass_a_reason"], "Updated via upsert")
+            self.assertEqual(rows["R02"]["title"], "中文测试文献")
+
+            # 2. Unknown column typo is rejected by default
+            rc_typo, rep_typo = upsert_records.upsert_table(
+                proj,
+                table="evidence_table.csv",
+                incoming=[{"record_id": "R01", "evid_strength": "strong"}],
+            )
+            self.assertEqual(rc_typo, 1)
+            self.assertTrue(any("unknown columns" in e for e in rep_typo["errors"]))
+
+            # 3. Invalid enum rejected under --strict-enums
+            rc_enum, rep_enum = upsert_records.upsert_table(
+                proj,
+                table="evidence_table.csv",
+                incoming=[{"record_id": "R01", "evidence_strength": "super_strong"}],
+                strict_enums=True,
+            )
+            self.assertEqual(rc_enum, 1)
+            self.assertTrue(any("invalid enum" in e for e in rep_enum["errors"]))
+
+    def test_upsert_stdin_and_append_duplicate_pk_guard(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "upsert-stdin"
+            create_fixture(proj)
+            payload = json.dumps({"claim_id": "C99", "claim_type": "route", "claim": "Stdin claim", "confidence": "high"})
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(PACKAGE_ROOT / "scripts" / "upsert_records.py"),
+                    str(proj),
+                    "--table",
+                    "claim_registry.csv",
+                    "--stdin",
+                    "--strict-enums",
+                ],
+                input=payload,
+                cwd=PACKAGE_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(json.loads(res.stdout)["inserted"], 1)
+
+            # Append mode rejects duplicate primary key
+            rc_dup, rep_dup = upsert_records.upsert_table(
+                proj,
+                table="claim_registry.csv",
+                incoming=[{"claim_id": "C99", "claim": "Duplicate"}],
+                mode="append",
+            )
+            self.assertEqual(rc_dup, 1)
+            self.assertTrue(any("already exists" in e for e in rep_dup["errors"]))
+
+
+class UpgradePreprintsTests(unittest.TestCase):
+    def test_upgrade_preprints_openalex_and_crossref_fallback_preserves_decisions_and_dry_run(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "upgrade-preprints"
+            create_fixture(proj)
+            write_csv(
+                proj,
+                "screening.csv",
+                [
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R01",
+                        "study_id": "S01",
+                        "title": "From RAG to Memory: Non-Parametric Continual Learning for Large Language Models",
+                        "authors": "Bernal Jimenez Gutierrez; Yu Su",
+                        "year": "2025",
+                        "venue": "arXiv",
+                        "document_type": "preprint",
+                        "doi": "10.48550/arXiv.2502.14802",
+                        "arxiv_id": "2502.14802",
+                        "source_url": "https://arxiv.org/abs/2502.14802",
+                        "candidate_source": "Q01 arXiv",
+                        "pass_a_decision": "keep",
+                        "pass_b_decision": "keep",
+                        "full_text_status": "full_text",
+                        "final_decision": "keep",
+                    },
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R02",
+                        "study_id": "S02",
+                        "title": "PathRAG: Pruning Graph-based Retrieval Augmented Generation with Relational Paths",
+                        "authors": "Boyu Chen; Cheng Yang",
+                        "year": "2025",
+                        "venue": "arXiv",
+                        "document_type": "preprint",
+                        "doi": "10.48550/arXiv.2502.14902",
+                        "arxiv_id": "2502.14902",
+                        "source_url": "https://arxiv.org/abs/2502.14902",
+                        "candidate_source": "Q01 arXiv",
+                        "final_decision": "",
+                    },
+                ],
+            )
+
+            def fake_http(url: str, **kwargs):
+                if "api.openalex.org/works?" in url and "From+RAG+to+Memory" in url:
+                    return 200, json.dumps(
+                        {
+                            "results": [
+                                {
+                                    "id": "https://openalex.org/W202",
+                                    "display_name": "From RAG to Memory: Non-Parametric Continual Learning for Large Language Models",
+                                    "publication_year": 2025,
+                                    "type": "proceedings-article",
+                                    "doi": "",
+                                    "is_retracted": False,
+                                    "authorships": [{"author": {"display_name": "Bernal Jimenez Gutierrez"}}],
+                                    "primary_location": {
+                                        "landing_page_url": "https://proceedings.mlr.press/v267/gutierrez25a.html",
+                                        "source": {"display_name": "international conference on machine learning", "type": "conference"},
+                                    },
+                                }
+                            ]
+                        }
+                    ), None
+                if "api.openalex.org/works?" in url and "PathRAG" in url:
+                    return 429, None, "HTTP 429: OpenAlex shared IP daily budget exhausted"
+                if "api.crossref.org/works?" in url and "PathRAG" in url:
+                    return 200, json.dumps(
+                        {
+                            "message": {
+                                "total-results": 1,
+                                "items": [
+                                    {
+                                        "DOI": "10.1609/aaai.v40i36.40268",
+                                        "title": ["PathRAG: Pruning Graph-based Retrieval Augmented Generation with Relational Paths"],
+                                        "type": "proceedings-article",
+                                        "container-title": ["Proceedings of the AAAI Conference on Artificial Intelligence"],
+                                        "published": {"date-parts": [[2026]]},
+                                        "author": [{"given": "Boyu", "family": "Chen"}],
+                                    }
+                                ],
+                            }
+                        }
+                    ), None
+                return 404, None, "not_found"
+
+            # Dry-run leaves screening.csv untouched
+            buf_dry = io.StringIO()
+            with mock.patch.object(lit_search, "http_get_text", side_effect=fake_http), redirect_stdout(buf_dry):
+                rc_dry = lit_search.main([str(proj), "--upgrade-preprints", "--dry-run"])
+            self.assertEqual(rc_dry, 0)
+            self.assertEqual(json.loads(buf_dry.getvalue())["preprint_upgrades"]["upgraded_count"], 2)
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                self.assertEqual(list(csv.DictReader(handle))[0]["venue"], "arXiv")
+
+            # Live upgrade mutates screening.csv while preserving arxiv_id & final_decision
+            buf_live = io.StringIO()
+            with mock.patch.object(lit_search, "http_get_text", side_effect=fake_http), redirect_stdout(buf_live):
+                rc_live = lit_search.main([str(proj), "--upgrade-preprints"])
+            self.assertEqual(rc_live, 0)
+            payload = json.loads(buf_live.getvalue())
+            self.assertEqual(payload["preprint_upgrades"]["upgraded_count"], 2)
+
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                rows = {r["record_id"]: r for r in csv.DictReader(handle)}
+
+            self.assertEqual(rows["R01"]["venue"], "International Conference on Machine Learning")
+            self.assertEqual(rows["R01"]["document_type"], "conference paper")
+            self.assertEqual(rows["R01"]["doi"], "")
+            self.assertEqual(rows["R01"]["arxiv_id"], "2502.14802")
+            self.assertEqual(rows["R01"]["final_decision"], "keep")
+            self.assertEqual(rows["R01"]["full_text_status"], "full_text")
+
+            self.assertEqual(rows["R02"]["venue"], "Proceedings of the AAAI Conference on Artificial Intelligence")
+            self.assertEqual(rows["R02"]["year"], "2026")
+            self.assertEqual(rows["R02"]["doi"], "10.1609/aaai.v40i36.40268")
+            self.assertEqual(rows["R02"]["arxiv_id"], "2502.14902")
 
 
 if __name__ == "__main__":

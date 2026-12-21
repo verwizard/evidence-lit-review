@@ -8,7 +8,9 @@ import csv
 import json
 import re
 import sys
+from collections import Counter
 from datetime import date
+from difflib import SequenceMatcher
 from pathlib import Path
 
 try:
@@ -27,7 +29,8 @@ RANGE_RE = re.compile(
 
 DOI_RE = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/)?10\.\d{4,9}/\S+$", re.IGNORECASE)
 PLACEHOLDER_AUTHOR_RE = re.compile(
-    r"authors?\s+listed\s+on|official\s+record|\bsee\s+source\b|\bunknown\s+authors?\b|\btbd\b",
+    r"authors?\s+listed\s+on|official\s+record|\bsee\s+source\b|\bunknown\s+authors?\b|\btbd\b"
+    r"|官网作者|作者列表|待核实|待补充|未知作者|详见原文",
     re.IGNORECASE,
 )
 GENERIC_LOCATOR_RE = re.compile(
@@ -35,15 +38,23 @@ GENERIC_LOCATOR_RE = re.compile(
     re.IGNORECASE,
 )
 ABSTRACT_LOCATOR_RE = re.compile(
-    r"\b(?:abstract|highlights|metadata|title\s+page|landing\s+page)\b",
+    r"\b(?:abstract|highlights|metadata|title\s+page|landing\s+page)\b"
+    r"|摘要|亮点|元数据|首页|题录|着陆页|封面",
     re.IGNORECASE,
 )
 FULLTEXT_LOCATOR_RE = re.compile(
     r"\bpp?\.?\s*\d|\bpages?\s*\d|\bsec(?:tion)?s?\b|\btables?\b|\bfigs?\b|\bfigures?\b"
-    r"|\beq(?:uation)?s?\b|\bappendix\b|\bchap(?:ter)?s?\b|\bfull\s*text\b|§"
-    r"|第\s*[0-9一二三四五六七八九十]+\s*[节章页]|表\s*\d|图\s*\d",
+    r"|\beq(?:uation)?s?\b|\bappendix\b|\bchap(?:ter)?s?\b|\bfull\s*text\b"
+    r"|\bmethods\b|\bresults\b|\bdiscussion\b|\bsupp(?:lementary)?\.?\b|§"
+    r"|第\s*[0-9一二三四五六七八九十]+\s*[节章页]|表\s*\d|图\s*\d|方法|结果|附录",
     re.IGNORECASE,
 )
+STUB_CELL_RE = re.compile(
+    r"^(?:[-–—./•*]+|(?:n/?a|tbd|todo|none|null|unknown|see\s+paper|see\s+table|待补充|待核实|无|略)"
+    r"(?:[\s:(\[]*\d*[\)\]]*)?)$",
+    re.IGNORECASE,
+)
+HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
 REF_HEADING_RE = re.compile(r"^##\s+(?:参考文献|References)\s*$", re.MULTILINE)
 NEXT_H2_RE = re.compile(r"^##\s+\S", re.MULTILINE)
 ABBREV_DOT_RE = re.compile(
@@ -80,6 +91,40 @@ PAPER_SPECIFIC_EVIDENCE_COLS = (
 def cell(row: dict, column: str) -> str:
     """Return a stripped CSV value even if a malformed row has an empty cell."""
     return (row.get(column) or "").strip()
+
+
+def normalize_doi(doi: str) -> str:
+    return re.sub(r"^https?://(?:dx\.)?doi\.org/", "", (doi or "").strip(), flags=re.IGNORECASE).lower()
+
+
+def normalize_col_text(text: str) -> str:
+    cleaned = re.sub(
+        r"^(?:method|methods|key\s*findings?|findings?|citable\s*claim|claim|limitations?|datasets?)\s*[:：\-]\s*",
+        "",
+        (text or "").strip(),
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"[\W_]+", " ", cleaned.lower()).strip()
+
+
+def draft_mentions_section(token: str, headings: list[str]) -> bool:
+    tok = token.strip()
+    if not tok:
+        return True
+    tok_lower = tok.lower()
+    sec_num_re = re.compile(rf"(?:^|\s){re.escape(tok)}(?:$|\.|\s|:|：)")
+    for heading in headings:
+        if sec_num_re.search(heading) or tok_lower in heading.lower():
+            return True
+    return False
+
+
+def has_unnegated_systematic_claim(prose_body: str) -> str | None:
+    cleaned_prose = ABBREV_DOT_RE.sub(lambda m: m.group(0).replace(".", "_"), strip_code(prose_body))
+    for sentence in SENTENCE_SPLIT_RE.split(cleaned_prose):
+        if SYS_CLAIM_RE.search(sentence) and not NEGATION_RE.search(sentence):
+            return sentence.strip()[:90]
+    return None
 
 
 def read_rows(path: Path, fields: list[str], issues: list[dict]) -> list[dict]:
@@ -347,7 +392,9 @@ def main(argv: list[str] | None = None) -> int:
         if rows.get(filename):
             validate_enums(rows[filename], filename, id_col, issues)
 
-    # 3. Screening consistency, DOI syntax, and author placeholder checks
+    # 3. Screening consistency, DOI syntax, duplicate/version gates, and author placeholder checks
+    kept_study_ids: dict[str, list[str]] = {}
+    kept_dois: dict[str, list[str]] = {}
     for idx, row in enumerate(screening, start=1):
         rec_id = cell(row, "record_id") or f"row {idx}"
         decision = cell(row, "final_decision")
@@ -365,6 +412,24 @@ def main(argv: list[str] | None = None) -> int:
                         "message": f"{rec_id} has final_decision='keep' but pass_a='{pass_a}', pass_b='{pass_b}'",
                     }
                 )
+            ver_rel = cell(row, "version_relation")
+            if ver_rel in {"duplicate", "preprint_of_published"}:
+                issues.append(
+                    {
+                        "severity": "error",
+                        "file": "screening.csv",
+                        "message": (
+                            f"{rec_id} is marked final_decision='keep' despite version_relation='{ver_rel}'; "
+                            "exclude duplicates and superseded preprints to prevent double counting"
+                        ),
+                    }
+                )
+            sid = cell(row, "study_id")
+            if sid:
+                kept_study_ids.setdefault(sid, []).append(rec_id)
+            norm_doi = normalize_doi(cell(row, "doi"))
+            if norm_doi:
+                kept_dois.setdefault(norm_doi, []).append(rec_id)
         elif decision == "exclude":
             if pass_a == "exclude" and pass_b == "exclude":
                 issues.append(
@@ -408,7 +473,27 @@ def main(argv: list[str] | None = None) -> int:
         if doi and not DOI_RE.match(doi):
             issues.append({"severity": "error", "file": "screening.csv", "message": f"{rec_id} has malformed DOI: {doi}"})
 
-    all_screening_ids = {cell(row, "record_id") for row in screening if cell(row, "record_id")}
+    dup_kept_studies = {sid: recs for sid, recs in kept_study_ids.items() if len(recs) > 1}
+    if dup_kept_studies:
+        issues.append(
+            {
+                "severity": "error",
+                "file": "screening.csv",
+                "message": f"duplicate study_id among kept records (double counting): {dup_kept_studies}",
+            }
+        )
+    dup_kept_dois = {d: recs for d, recs in kept_dois.items() if len(recs) > 1}
+    if dup_kept_dois:
+        issues.append(
+            {
+                "severity": "error",
+                "file": "screening.csv",
+                "message": f"duplicate DOI among kept records (double counting): {dup_kept_dois}",
+            }
+        )
+
+    screening_by_id = {cell(row, "record_id"): row for row in screening if cell(row, "record_id")}
+    all_screening_ids = set(screening_by_id)
     keep_ids = {cell(row, "record_id") for row in screening if cell(row, "final_decision") == "keep"}
     evidence_ids = {cell(row, "record_id") for row in evidence if cell(row, "record_id")}
 
@@ -463,8 +548,11 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
 
-    # 5. Evidence table boundary, locator, quality decoupling, and anti-boilerplate checks
+    # 5. Evidence table boundary, locator, cross-table sync, quality decoupling, and anti-boilerplate checks
     cloned_mkc_rows: list[str] = []
+    pairwise_cloned_rows: list[str] = []
+    stub_cell_rows: list[str] = []
+    strength_by_ref: dict[int, str] = {}
     for idx, row in enumerate(evidence, start=1):
         rec_id = cell(row, "record_id") or f"row {idx}"
         ev_ref_no = cell(row, "ref_no")
@@ -476,10 +564,18 @@ def main(argv: list[str] | None = None) -> int:
                     "message": f"{rec_id} is missing ref_no (run scripts/sync_derived.py --assign-missing-refs)",
                 }
             )
-        elif not re.fullmatch(r"\[\d+\]", ev_ref_no):
-            issues.append({"severity": "error", "file": "evidence_table.csv", "message": f"{rec_id} has invalid ref_no: {ev_ref_no}"})
+        else:
+            ref_match = re.fullmatch(r"\[(\d+)\]", ev_ref_no)
+            if not ref_match:
+                issues.append({"severity": "error", "file": "evidence_table.csv", "message": f"{rec_id} has invalid ref_no: {ev_ref_no}"})
+            elif cell(row, "evidence_strength"):
+                strength_by_ref[int(ref_match.group(1))] = cell(row, "evidence_strength")
+
         strength = cell(row, "evidence_strength")
         locator = cell(row, "evidence_locator")
+        sc_row = screening_by_id.get(rec_id, {})
+        ft_status = cell(sc_row, "full_text_status")
+
         if not strength:
             issues.append({"severity": "error", "file": "evidence_table.csv", "message": f"{rec_id} is missing evidence_strength"})
         elif strength == "partial":
@@ -488,29 +584,130 @@ def main(argv: list[str] | None = None) -> int:
             has_not_verified = bool(re.search(r"\bnot_verified\s*:", checked))
             if not has_verified or not has_not_verified:
                 issues.append({"severity": "warning", "file": "evidence_table.csv", "message": f"{rec_id} partial evidence should separate verified and not_verified"})
-        elif strength == "strong" and locator:
-            if ABSTRACT_LOCATOR_RE.search(locator) and not FULLTEXT_LOCATOR_RE.search(locator):
+        elif strength == "strong":
+            if ft_status in {"abstract_only", "metadata_only", "not_checked"}:
                 issues.append(
                     {
                         "severity": "error",
                         "file": "evidence_table.csv",
                         "message": (
-                            f"{rec_id} is marked 'strong' but evidence_locator ('{locator}') only cites "
-                            "abstract/highlights/metadata without full-text section, page, table, or figure locators"
+                            f"{rec_id} is marked evidence_strength='strong' but screening.csv "
+                            f"records full_text_status='{ft_status}'"
                         ),
                     }
                 )
+            elif ft_status == "partial_text":
+                issues.append(
+                    {
+                        "severity": "warning",
+                        "file": "evidence_table.csv",
+                        "message": (
+                            f"{rec_id} is marked evidence_strength='strong' while screening.csv "
+                            "records full_text_status='partial_text'; confirm full method and results were checked"
+                        ),
+                    }
+                )
+            if locator:
+                if ABSTRACT_LOCATOR_RE.search(locator) and not FULLTEXT_LOCATOR_RE.search(locator):
+                    issues.append(
+                        {
+                            "severity": "error",
+                            "file": "evidence_table.csv",
+                            "message": (
+                                f"{rec_id} is marked 'strong' but evidence_locator ('{locator}') only cites "
+                                "abstract/highlights/metadata without full-text section, page, table, or figure locators"
+                            ),
+                        }
+                    )
+                elif not FULLTEXT_LOCATOR_RE.search(locator):
+                    issues.append(
+                        {
+                            "severity": "warning",
+                            "file": "evidence_table.csv",
+                            "message": (
+                                f"{rec_id} is marked 'strong' but evidence_locator ('{locator}') lacks a concrete "
+                                "full-text section, page, table, or figure anchor"
+                            ),
+                        }
+                    )
 
         if not locator:
             issues.append({"severity": "warning", "file": "evidence_table.csv", "message": f"{rec_id} has no evidence_locator"})
+
+        ev_authors = cell(row, "authors")
+        if ev_authors and PLACEHOLDER_AUTHOR_RE.search(ev_authors):
+            issues.append(
+                {
+                    "severity": "error",
+                    "file": "evidence_table.csv",
+                    "message": f"{rec_id} uses placeholder authors ('{ev_authors}'); record verified author names",
+                }
+            )
 
         doi = cell(row, "doi")
         if doi and not DOI_RE.match(doi):
             issues.append({"severity": "error", "file": "evidence_table.csv", "message": f"{rec_id} has malformed DOI: {doi}"})
 
+        # Cross-table bibliographic consistency with screening.csv
+        if sc_row:
+            for strict_col in ("study_id", "year"):
+                sc_val, ev_val = cell(sc_row, strict_col), cell(row, strict_col)
+                if sc_val and ev_val and sc_val != ev_val:
+                    issues.append(
+                        {
+                            "severity": "error",
+                            "file": "evidence_table.csv",
+                            "message": f"{rec_id} {strict_col} differs from screening.csv (screening='{sc_val}', evidence='{ev_val}')",
+                        }
+                    )
+            sc_doi, ev_doi = normalize_doi(cell(sc_row, "doi")), normalize_doi(doi)
+            if sc_doi and ev_doi and sc_doi != ev_doi:
+                issues.append(
+                    {
+                        "severity": "error",
+                        "file": "evidence_table.csv",
+                        "message": f"{rec_id} doi differs from screening.csv (screening='{cell(sc_row, 'doi')}', evidence='{doi}')",
+                    }
+                )
+            sc_title, ev_title = cell(sc_row, "title"), cell(row, "title")
+            if sc_title and ev_title and sc_title != ev_title:
+                title_sim = SequenceMatcher(None, sc_title.lower(), ev_title.lower()).ratio()
+                issues.append(
+                    {
+                        "severity": "error" if title_sim < 0.85 else "warning",
+                        "file": "evidence_table.csv",
+                        "message": f"{rec_id} title differs from screening.csv (similarity={title_sim:.2f})",
+                    }
+                )
+            for soft_col in ("authors", "venue"):
+                sc_val, ev_val = cell(sc_row, soft_col), cell(row, soft_col)
+                if sc_val and ev_val and sc_val != ev_val:
+                    issues.append(
+                        {
+                            "severity": "warning",
+                            "file": "evidence_table.csv",
+                            "message": f"{rec_id} {soft_col} differs from screening.csv",
+                        }
+                    )
+
         m_txt, kf_txt, cc_txt = cell(row, "method"), cell(row, "key_findings"), cell(row, "citable_claim")
         if m_txt and m_txt == kf_txt == cc_txt:
             cloned_mkc_rows.append(rec_id)
+        else:
+            m_norm, kf_norm, cc_norm = normalize_col_text(m_txt), normalize_col_text(kf_txt), normalize_col_text(cc_txt)
+            for n1, v1, n2, v2 in (
+                ("method", m_norm, "key_findings", kf_norm),
+                ("key_findings", kf_norm, "citable_claim", cc_norm),
+                ("method", m_norm, "citable_claim", cc_norm),
+            ):
+                if v1 and v2 and len(v1) >= 12 and len(v2) >= 12:
+                    if v1 == v2 or SequenceMatcher(None, v1, v2).ratio() >= 0.90:
+                        pairwise_cloned_rows.append(f"{rec_id}({n1}~{n2})")
+                        break
+
+        stub_cols = [col for col in PAPER_SPECIFIC_EVIDENCE_COLS if cell(row, col) and STUB_CELL_RE.fullmatch(cell(row, col))]
+        if stub_cols:
+            stub_cell_rows.append(f"{rec_id}:{','.join(stub_cols)}")
 
     if cloned_mkc_rows:
         issues.append(
@@ -523,22 +720,56 @@ def main(argv: list[str] | None = None) -> int:
                 ),
             }
         )
+    if pairwise_cloned_rows:
+        issues.append(
+            {
+                "severity": "warning",
+                "file": "evidence_table.csv",
+                "message": (
+                    f"{len(pairwise_cloned_rows)}/{len(evidence)} rows near-duplicate text across paired analytical "
+                    f"columns (e.g. {pairwise_cloned_rows[:5]}); keep method, key_findings, and citable_claim distinct"
+                ),
+            }
+        )
+    if stub_cell_rows:
+        issues.append(
+            {
+                "severity": "warning",
+                "file": "evidence_table.csv",
+                "message": (
+                    f"{len(stub_cell_rows)}/{len(evidence)} rows use stub/placeholder tokens ('-', 'N/A', 'TBD', 'See paper') "
+                    f"in analytical columns (e.g. {stub_cell_rows[:5]})"
+                ),
+            }
+        )
 
     if len(evidence) >= 4:
         for col in PAPER_SPECIFIC_EVIDENCE_COLS:
-            non_empty = [cell(r, col) for r in evidence if cell(r, col)]
-            if len(non_empty) >= 4 and len(set(non_empty)) == 1:
-                issues.append(
-                    {
-                        "severity": "warning",
-                        "file": "evidence_table.csv",
-                        "message": f"column '{col}' repeats identical boilerplate text across all {len(non_empty)} rows",
-                    }
-                )
+            non_empty = [normalize_col_text(cell(r, col)) for r in evidence if cell(r, col)]
+            if len(non_empty) >= 4:
+                top_val, top_cnt = Counter(non_empty).most_common(1)[0]
+                if top_val and top_cnt == len(non_empty):
+                    issues.append(
+                        {
+                            "severity": "warning",
+                            "file": "evidence_table.csv",
+                            "message": f"column '{col}' repeats identical boilerplate text across all {len(non_empty)} rows",
+                        }
+                    )
+                elif top_val and top_cnt >= 4 and (top_cnt / len(non_empty)) >= 0.75:
+                    issues.append(
+                        {
+                            "severity": "warning",
+                            "file": "evidence_table.csv",
+                            "message": f"column '{col}' repeats near-identical boilerplate text across {top_cnt}/{len(non_empty)} rows",
+                        }
+                    )
 
     if len(evidence) >= 5:
-        strong_quals = {cell(r, "methodological_quality") for r in evidence if cell(r, "evidence_strength") == "strong" and cell(r, "methodological_quality")}
-        partial_quals = {cell(r, "methodological_quality") for r in evidence if cell(r, "evidence_strength") == "partial" and cell(r, "methodological_quality")}
+        strong_q_list = [cell(r, "methodological_quality") for r in evidence if cell(r, "evidence_strength") == "strong" and cell(r, "methodological_quality")]
+        partial_q_list = [cell(r, "methodological_quality") for r in evidence if cell(r, "evidence_strength") == "partial" and cell(r, "methodological_quality")]
+        strong_quals = set(strong_q_list)
+        partial_quals = set(partial_q_list)
         if len(strong_quals) == 1 and len(partial_quals) == 1 and strong_quals != partial_quals:
             issues.append(
                 {
@@ -550,6 +781,21 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                 }
             )
+        elif len(strong_q_list) >= 2 and len(partial_q_list) >= 2:
+            s_top, s_cnt = Counter(strong_q_list).most_common(1)[0]
+            p_top, p_cnt = Counter(partial_q_list).most_common(1)[0]
+            total_paired = len(strong_q_list) + len(partial_q_list)
+            if s_top != p_top and ((s_cnt + p_cnt) / total_paired) >= 0.83:
+                issues.append(
+                    {
+                        "severity": "warning",
+                        "file": "evidence_table.csv",
+                        "message": (
+                            f"methodological_quality is nearly collinear ({s_cnt + p_cnt}/{total_paired} rows) with "
+                            "evidence_strength; evaluate study design quality independently of full-text availability"
+                        ),
+                    }
+                )
 
     # 6. Reference map numbering and field-sync checks
     ref_numbers: set[int] = set()
@@ -586,6 +832,25 @@ def main(argv: list[str] | None = None) -> int:
                     }
                 )
 
+    # Pre-read draft text so claim_registry section checks and empty-synthesis gates can inspect headings/prose
+    draft_path = project / "review_draft.md"
+    draft_text = ""
+    draft_read_error: str | None = None
+    prose_body = ""
+    ref_section: str | None = None
+    prose_cited: set[int] = set()
+    draft_headings: list[str] = []
+    if draft_path.exists():
+        try:
+            draft_text = draft_path.read_text(encoding="utf-8")
+            prose_body, ref_section = split_draft_sections(draft_text)
+            prose_cited, _ = scan_citations(prose_body, max_known_ref=max_ref)
+            draft_headings = [m.group(1).strip() for m in HEADING_RE.finditer(prose_body)]
+        except (OSError, UnicodeError) as exc:
+            draft_read_error = str(exc)
+
+    draft_has_content = bool(prose_cited or len(prose_body.splitlines()) > 12)
+
     # 7. Comparison, conflict, route matrices, and claim registry/confidence checks
     for row in comparisons:
         comp_id = cell(row, "comparison_id") or "comparison row"
@@ -596,6 +861,15 @@ def main(argv: list[str] | None = None) -> int:
         conf_id = cell(row, "conflict_id") or "conflict row"
         combined = " ".join(cell(row, key) for key in ("evidence_for", "evidence_against_or_boundary"))
         check_ref_column_group(combined, ref_numbers, max_ref, "conflict_matrix.csv", conf_id, issues)
+
+    if len(keep_ids) >= 3 and not comparisons and not conflicts:
+        issues.append(
+            {
+                "severity": "warning",
+                "file": "comparison_matrix.csv",
+                "message": "multiple kept records exist but both comparison_matrix.csv and conflict_matrix.csv are empty",
+            }
+        )
 
     if routes:
         route_refs: set[int] = set()
@@ -639,6 +913,15 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
 
+    if len(keep_ids) >= 2 and not claims:
+        issues.append(
+            {
+                "severity": "error" if draft_has_content else "warning",
+                "file": "claim_registry.csv",
+                "message": "multiple kept records exist but claim_registry.csv is empty; register traceable synthesis claims",
+            }
+        )
+
     for row in claims:
         c_id = cell(row, "claim_id") or "claim row"
         combined = " ".join(cell(row, key) for key in ("supporting_refs", "contradicting_refs", "evidence_locators"))
@@ -652,7 +935,8 @@ def main(argv: list[str] | None = None) -> int:
                     "message": f"{c_id} has empty or generic evidence_locators ('{loc}'); record concrete '[ref] section/page/table' locators",
                 }
             )
-        if cell(row, "claim_type") == "conflict" and not cell(row, "contradicting_refs") and not cell(row, "boundary_conditions"):
+        ctype = cell(row, "claim_type")
+        if ctype == "conflict" and not cell(row, "contradicting_refs") and not cell(row, "boundary_conditions"):
             issues.append(
                 {
                     "severity": "warning",
@@ -660,6 +944,52 @@ def main(argv: list[str] | None = None) -> int:
                     "message": f"{c_id} has claim_type='conflict' without contradicting_refs or boundary_conditions",
                 }
             )
+        # Semantic partial_dependency & confidence consistency check
+        sup_refs, _ = scan_citations(cell(row, "supporting_refs"), max_known_ref=max_ref)
+        known_sup = [r for r in sup_refs if r in strength_by_ref]
+        if known_sup and ctype != "coverage":
+            n_sup_partial = sum(1 for r in known_sup if strength_by_ref[r] == "partial")
+            pdep = cell(row, "partial_dependency")
+            conf = cell(row, "confidence")
+            if n_sup_partial == len(known_sup) and pdep == "none":
+                issues.append(
+                    {
+                        "severity": "error",
+                        "file": "claim_registry.csv",
+                        "message": (
+                            f"{c_id} is supported exclusively by partial studies ({sorted(known_sup)}) "
+                            "but declares partial_dependency='none'"
+                        ),
+                    }
+                )
+            elif n_sup_partial > 0 and pdep == "none":
+                issues.append(
+                    {
+                        "severity": "warning",
+                        "file": "claim_registry.csv",
+                        "message": f"{c_id} includes partial supporting studies but declares partial_dependency='none'",
+                    }
+                )
+            if n_sup_partial == len(known_sup) and conf in {"high", "higher"}:
+                issues.append(
+                    {
+                        "severity": "warning",
+                        "file": "claim_registry.csv",
+                        "message": f"{c_id} is supported exclusively by partial studies but declares confidence='{conf}'",
+                    }
+                )
+        draft_sec = cell(row, "draft_section")
+        if draft_sec and len(draft_headings) >= 2:
+            sec_tokens = [tok.strip() for tok in re.split(r"[,;，；]", draft_sec) if tok.strip()]
+            missing_secs = [tok for tok in sec_tokens if not draft_mentions_section(tok, draft_headings)]
+            if missing_secs:
+                issues.append(
+                    {
+                        "severity": "warning",
+                        "file": "claim_registry.csv",
+                        "message": f"{c_id} draft_section '{draft_sec}' references section(s) not found in review_draft.md headings: {missing_secs}",
+                    }
+                )
 
     if len(claims) >= 3:
         sens_vals = [cell(r, "sensitivity_without_partial") for r in claims if cell(r, "sensitivity_without_partial")]
@@ -802,6 +1132,43 @@ def main(argv: list[str] | None = None) -> int:
                         "message": f"{rec_id} conference/workshop record must not populate journal_impact_factor or cas_quartile",
                     }
                 )
+            if status == "verified" and not any((jif, cas, ctier, citation)):
+                issues.append(
+                    {
+                        "severity": "error",
+                        "file": "bibliometrics.csv",
+                        "message": f"{rec_id} has bibliometric_status='verified' but all metric fields are blank",
+                    }
+                )
+            if jif:
+                try:
+                    jif_val = float(jif)
+                    if not (0.0 < jif_val < 1000.0):
+                        raise ValueError("out of plausible range")
+                except ValueError:
+                    issues.append(
+                        {
+                            "severity": "error",
+                            "file": "bibliometrics.csv",
+                            "message": f"{rec_id} has invalid journal_impact_factor: {jif}",
+                        }
+                    )
+                if not cell(row, "impact_factor_source") or not cell(row, "impact_factor_year"):
+                    issues.append(
+                        {
+                            "severity": "warning",
+                            "file": "bibliometrics.csv",
+                            "message": f"{rec_id} has journal_impact_factor without impact_factor_source or impact_factor_year",
+                        }
+                    )
+            if cas and not cell(row, "cas_quartile_source"):
+                issues.append(
+                    {
+                        "severity": "warning",
+                        "file": "bibliometrics.csv",
+                        "message": f"{rec_id} has cas_quartile without cas_quartile_source",
+                    }
+                )
             if status == "not_applicable" and any((jif, cas, ctier, citation)):
                 issues.append(
                     {
@@ -818,7 +1185,7 @@ def main(argv: list[str] | None = None) -> int:
             if citation and not cell(row, "citation_as_of"):
                 issues.append({"severity": "warning", "file": "bibliometrics.csv", "message": f"{rec_id} has citation_count without citation_as_of"})
 
-    # 10. Metadata JSON counts (fixing 0-bypass bug) and final_year_complete check
+    # 10. Metadata JSON counts (fixing 0-bypass bug), year-window, systematic protocol, and final_year_complete check
     metadata: dict = {}
     metadata_path = project / "metadata.json"
     if metadata_path.exists():
@@ -850,7 +1217,22 @@ def main(argv: list[str] | None = None) -> int:
                             "message": f"{key}={declared} but current rows imply {actual} (run scripts/sync_derived.py)",
                         }
                     )
+            start_year = metadata.get("start_year")
             end_year = metadata.get("end_year")
+            if isinstance(start_year, int) and isinstance(end_year, int):
+                for row in screening:
+                    if cell(row, "final_decision") != "keep":
+                        continue
+                    yr_raw = cell(row, "year")
+                    if yr_raw.isdigit() and (int(yr_raw) < start_year or int(yr_raw) > end_year):
+                        rec_id = cell(row, "record_id") or "record"
+                        issues.append(
+                            {
+                                "severity": "warning",
+                                "file": "screening.csv",
+                                "message": f"{rec_id} kept record year={yr_raw} falls outside metadata window {start_year}–{end_year}",
+                            }
+                        )
             cutoff_raw = metadata.get("cutoff_date")
             fyc = metadata.get("final_year_complete")
             if isinstance(end_year, int) and isinstance(cutoff_raw, str) and cutoff_raw and isinstance(fyc, bool):
@@ -869,14 +1251,60 @@ def main(argv: list[str] | None = None) -> int:
                         )
                 except ValueError:
                     issues.append({"severity": "error", "file": "metadata.json", "message": f"invalid cutoff_date: {cutoff_raw}"})
+
+            if meta_mode == "systematic":
+                non_sys_logs = [
+                    cell(r, "search_id") or f"row {i}"
+                    for i, r in enumerate(search_log, start=1)
+                    if cell(r, "search_mode") and cell(r, "search_mode") != "systematic"
+                ]
+                if non_sys_logs:
+                    issues.append(
+                        {
+                            "severity": "error",
+                            "file": "search_log.csv",
+                            "message": (
+                                f"search_log rows {non_sys_logs} use non-systematic search_mode while "
+                                "metadata.json declares search_mode='systematic'"
+                            ),
+                        }
+                    )
+                draft_sys_hit = has_unnegated_systematic_claim(prose_body) if draft_text else None
+                if screening or draft_sys_hit:
+                    if not metadata.get("inclusion_criteria") or not metadata.get("exclusion_criteria"):
+                        issues.append(
+                            {
+                                "severity": "error",
+                                "file": "metadata.json",
+                                "message": (
+                                    "systematic mode requires non-empty inclusion_criteria and exclusion_criteria "
+                                    "before screening records or claiming PRISMA/systematic coverage"
+                                ),
+                            }
+                        )
+                    has_protocol_log = any(
+                        cell(r, "query_or_seed") and cell(r, "hit_count")
+                        for r in search_log
+                    )
+                    if not has_protocol_log:
+                        issues.append(
+                            {
+                                "severity": "error",
+                                "file": "search_log.csv",
+                                "message": (
+                                    "systematic mode requires reproducible search_log.csv entries with "
+                                    "query_or_seed and hit_count"
+                                ),
+                            }
+                        )
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             issues.append({"severity": "error", "file": "metadata.json", "message": f"invalid JSON: {exc}"})
 
-    # 11. Draft citations, range masking, rendered bibliography, and systematic-claim boundary
-    draft_path = project / "review_draft.md"
+    # 11. Draft citations, narrow-citation coverage, rendered bibliography, and systematic-claim boundary
     if draft_path.exists():
-        try:
-            draft_text = draft_path.read_text(encoding="utf-8")
+        if draft_read_error is not None:
+            issues.append({"severity": "error", "file": "review_draft.md", "message": f"cannot read draft: {draft_read_error}"})
+        else:
             cited_all, draft_range_issues = scan_citations(draft_text, max_known_ref=max_ref)
             for sev, msg in draft_range_issues:
                 issues.append({"severity": sev, "file": "review_draft.md", "message": msg})
@@ -884,10 +1312,7 @@ def main(argv: list[str] | None = None) -> int:
             if unknown:
                 issues.append({"severity": "error", "file": "review_draft.md", "message": f"draft cites unknown refs: {unknown}"})
 
-            prose_body, ref_section = split_draft_sections(draft_text)
-            prose_cited, _ = scan_citations(prose_body, max_known_ref=max_ref)
-
-            if len(ref_numbers) >= 2 and (prose_cited or len(prose_body.splitlines()) > 12):
+            if len(ref_numbers) >= 2 and draft_has_content:
                 uncited = sorted(ref_numbers - prose_cited)
                 if uncited:
                     issues.append(
@@ -897,12 +1322,11 @@ def main(argv: list[str] | None = None) -> int:
                             "message": f"kept refs never cited in review_draft.md prose: {uncited}",
                         }
                     )
-                elif len(ref_numbers) >= 6:
-                    broad_threshold = max(5, len(ref_numbers) // 2)
+                elif len(ref_numbers) >= 5:
                     specific_cited, _ = scan_citations(
                         prose_body,
                         max_known_ref=max_ref,
-                        ignore_broad_threshold=broad_threshold,
+                        ignore_broad_threshold=3,
                     )
                     masked_only = sorted(ref_numbers - specific_cited)
                     if masked_only:
@@ -911,7 +1335,7 @@ def main(argv: list[str] | None = None) -> int:
                                 "severity": "warning",
                                 "file": "review_draft.md",
                                 "message": (
-                                    f"kept refs only covered by a broad catch-all range (>{broad_threshold} refs) "
+                                    "kept refs only covered by broad multi-ref ranges (>3 refs) "
                                     f"and never cited specifically in prose: {masked_only}"
                                 ),
                             }
@@ -932,22 +1356,18 @@ def main(argv: list[str] | None = None) -> int:
                     )
 
             if metadata.get("search_mode", "targeted") == "targeted":
-                cleaned_prose = ABBREV_DOT_RE.sub(lambda m: m.group(0).replace(".", "_"), strip_code(prose_body))
-                for sentence in SENTENCE_SPLIT_RE.split(cleaned_prose):
-                    if SYS_CLAIM_RE.search(sentence) and not NEGATION_RE.search(sentence):
-                        issues.append(
-                            {
-                                "severity": "error",
-                                "file": "review_draft.md",
-                                "message": (
-                                    "targeted review draft mentions systematic review / PRISMA / exhaustive coverage "
-                                    f"without explicit negation: '{sentence.strip()[:90]}'"
-                                ),
-                            }
-                        )
-                        break
-        except (OSError, UnicodeError) as exc:
-            issues.append({"severity": "error", "file": "review_draft.md", "message": f"cannot read draft: {exc}"})
+                sys_hit = has_unnegated_systematic_claim(prose_body)
+                if sys_hit:
+                    issues.append(
+                        {
+                            "severity": "error",
+                            "file": "review_draft.md",
+                            "message": (
+                                "targeted review draft mentions systematic review / PRISMA / exhaustive coverage "
+                                f"without explicit negation: '{sys_hit}'"
+                            ),
+                        }
+                    )
 
     errors = sum(1 for issue in issues if issue["severity"] == "error")
     warnings = sum(1 for issue in issues if issue["severity"] == "warning")

@@ -9,11 +9,13 @@ import unittest
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
+from scripts import verify_citations
 from scripts.schema import CSV_SCHEMAS, OPTIONAL_FILES
 from scripts.review_lint import refs_in, scan_citations
 
@@ -77,7 +79,7 @@ def create_fixture(
                 "technical_route": "fixture route",
                 "evidence_strength": evidence_strength,
                 "evidence_checked": evidence_checked,
-                "evidence_locator": "fixture locator",
+                "evidence_locator": "Sec. 3, Table 1, p. 4",
                 "methodological_quality": "moderate",
             }
         )
@@ -740,6 +742,7 @@ class InitProjectTests(unittest.TestCase):
             self.assertTrue(raw_bytes.startswith(b"\xef\xbb\xbf"))
             zh_meta = json.loads((zh_proj / "metadata.json").read_text(encoding="utf-8"))
             self.assertFalse(zh_meta["final_year_complete"])
+            self.assertEqual(zh_meta["review_type"], "targeted evidence review")
 
             en_proj = Path(directory) / "en-proj"
             res_en = self._run_init(
@@ -819,7 +822,28 @@ class InitProjectTests(unittest.TestCase):
             self.assertEqual(meta["review_type"], "protocol-backed systematic review")
             self.assertTrue(meta["final_year_complete"])
 
-            # Populate PRISMA prose in systematic mode -> must pass without targeted-mode error
+            # Populate systematic protocol + PRISMA prose -> must pass without targeted-mode error
+            meta["inclusion_criteria"] = ["Peer-reviewed clinical sensor fusion studies"]
+            meta["exclusion_criteria"] = ["Editorials and non-empirical papers"]
+            (proj / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+            write_csv(
+                proj,
+                "search_log.csv",
+                [
+                    {
+                        **empty_row("search_log.csv"),
+                        "search_id": "Q01",
+                        "search_mode": "systematic",
+                        "source": "PubMed",
+                        "query_or_seed": "(clinical sensor fusion) AND 2020:2025[dp]",
+                        "search_date": "2026-01-15",
+                        "start_year": "2020",
+                        "end_year": "2025",
+                        "hit_count": "142",
+                        "stopping_rule_note": "Full protocol export",
+                    }
+                ],
+            )
             (proj / "review_draft.md").write_text(
                 "# Clinical Sensor Fusion: Protocol-Backed Systematic Review\n\n"
                 "This PRISMA systematic review follows a registered protocol.\n",
@@ -1015,6 +1039,601 @@ class SyncAndEdgeCaseTests(unittest.TestCase):
         self.assertTrue(any("duplicate record_id" in i["message"] for i in report["issues"]))
         self.assertTrue(any("malformed DOI" in i["message"] for i in report["issues"]))
         self.assertTrue(any(i["file"] == "metadata.json" and "invalid JSON" in i["message"] for i in report["issues"]))
+
+
+class HardenedLintAdversarialTests(unittest.TestCase):
+    """Regression suite sealing all 12 red-team bypass vectors (V01-V12)."""
+
+    def _build_multi_study_project(self, project: Path, n_keep: int = 6) -> None:
+        init_res = subprocess.run(
+            [
+                sys.executable,
+                str(PACKAGE_ROOT / "scripts" / "init_review_project.py"),
+                "--output",
+                str(project),
+                "--topic",
+                "Multi-Study Calibration Topic",
+                "--start-year",
+                "2024",
+                "--end-year",
+                "2026",
+                "--cutoff-date",
+                "2026-12-01",
+                "--lang",
+                "en",
+            ],
+            cwd=PACKAGE_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(init_res.returncode, 0, init_res.stderr)
+
+        write_csv(
+            project,
+            "search_log.csv",
+            [
+                {
+                    **empty_row("search_log.csv"),
+                    "search_id": "Q01",
+                    "search_mode": "targeted",
+                    "source": "OpenAlex",
+                    "query_or_seed": "calibration query",
+                    "search_date": "2026-12-01",
+                    "start_year": "2024",
+                    "end_year": "2026",
+                    "hit_count": "30",
+                    "records_exported_or_added": f"R01-R{n_keep:02d}",
+                    "stopping_rule_note": "Route saturation",
+                }
+            ],
+        )
+        quals = ["high", "moderate", "low", "moderate", "high", "unclear"]
+        sc_rows, ev_rows, bm_rows = [], [], []
+        for i in range(1, n_keep + 1):
+            rid = f"R{i:02d}"
+            is_strong = i <= (n_keep - 2)
+            strength = "strong" if is_strong else "partial"
+            ft_status = "full_text" if is_strong else "abstract_only"
+            route = "Route-A" if i % 2 == 1 else "Route-B"
+            sc_rows.append(
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": rid,
+                    "study_id": f"ST{i:02d}",
+                    "title": f"Empirical Study {i} on Robust Systems",
+                    "authors": f"Alice Author{i}; Bob Coauthor{i}",
+                    "year": str(2024 + (i % 3)),
+                    "venue": f"Journal of Systems {((i - 1) % 3) + 1}",
+                    "document_type": "journal paper",
+                    "doi": f"10.1000/sys.2025.{100 + i}",
+                    "source_url": f"https://doi.org/10.1000/sys.2025.{100 + i}",
+                    "candidate_source": "Q01 OpenAlex",
+                    "retrieval_date": "2026-12-01",
+                    "version_relation": "independent",
+                    "pass_a_decision": "keep",
+                    "pass_a_reason": f"Relevant {i}",
+                    "pass_b_decision": "keep",
+                    "screening_reason": f"Empirical {i}",
+                    "full_text_status": ft_status,
+                    "final_decision": "keep",
+                }
+            )
+            ev_rows.append(
+                {
+                    **empty_row("evidence_table.csv"),
+                    "record_id": rid,
+                    "study_id": f"ST{i:02d}",
+                    "ref_no": f"[{i}]",
+                    "cite_key": f"author{i}2025",
+                    "title": f"Empirical Study {i} on Robust Systems",
+                    "authors": f"Alice Author{i}; Bob Coauthor{i}",
+                    "year": str(2024 + (i % 3)),
+                    "venue": f"Journal of Systems {((i - 1) % 3) + 1}",
+                    "doi": f"10.1000/sys.2025.{100 + i}",
+                    "technical_route": route,
+                    "datasets": f"Bench-{i} ({1000 * i} samples)",
+                    "method": f"Architecture variant {i} trained under schedule {i}.",
+                    "comparators": f"Baseline-{i}A and Baseline-{i}B",
+                    "outcomes": f"Accuracy (%) and Latency-{i} (ms)",
+                    "key_findings": f"Improves accuracy by {i * 1.5:.1f}% at {10 + i} ms.",
+                    "limitations": f"Bound to hardware profile {i}.",
+                    "evidence_strength": strength,
+                    "evidence_direction": "supportive",
+                    "evidence_checked": (
+                        f"Full text checked including Table {i}."
+                        if is_strong
+                        else f"verified: Official abstract {i}. not_verified: Paywalled ablations."
+                    ),
+                    "evidence_locator": f"Sec. 4.{i}, Table {i}, p. {5 + i}" if is_strong else "Publisher abstract",
+                    "methodological_quality": quals[(i - 1) % len(quals)],
+                    "comparison_validity": "partially_comparable",
+                    "citable_claim": f"Variant {i} yields {i * 1.5:.1f}% accuracy gain on Bench-{i}.",
+                    "source_url": f"https://doi.org/10.1000/sys.2025.{100 + i}",
+                }
+            )
+            bm_rows.append(
+                {
+                    **empty_row("bibliometrics.csv"),
+                    "record_id": rid,
+                    "study_id": f"ST{i:02d}",
+                    "ref_no": f"[{i}]",
+                    "venue": f"Journal of Systems {((i - 1) % 3) + 1}",
+                    "venue_type": "journal",
+                    "bibliometric_status": "not_verified",
+                }
+            )
+        write_csv(project, "screening.csv", sc_rows)
+        write_csv(project, "evidence_table.csv", ev_rows)
+        write_csv(project, "bibliometrics.csv", bm_rows)
+        odd = ", ".join(f"[{i}]" for i in range(1, n_keep + 1) if i % 2 == 1)
+        even = ", ".join(f"[{i}]" for i in range(1, n_keep + 1) if i % 2 == 0)
+        write_csv(
+            project,
+            "evidence_matrix_by_route.csv",
+            [
+                {**empty_row("evidence_matrix_by_route.csv"), "route_id": "RT01", "technical_route": "Route-A", "included_refs": odd, "confidence": "moderate"},
+                {**empty_row("evidence_matrix_by_route.csv"), "route_id": "RT02", "technical_route": "Route-B", "included_refs": even, "confidence": "moderate"},
+            ],
+        )
+        write_csv(
+            project,
+            "claim_registry.csv",
+            [
+                {
+                    **empty_row("claim_registry.csv"),
+                    "claim_id": "C01",
+                    "claim_type": "route",
+                    "claim": "Route-A achieves consistent gains.",
+                    "supporting_refs": "[1], [3]",
+                    "confidence": "moderate",
+                    "partial_dependency": "none",
+                    "sensitivity_without_partial": "No partial refs in [1], [3].",
+                    "evidence_locators": "[1] Table 1, p. 6; [3] Table 3, p. 8",
+                    "draft_section": "4",
+                }
+            ],
+        )
+        write_csv(
+            project,
+            "comparison_matrix.csv",
+            [
+                {
+                    **empty_row("comparison_matrix.csv"),
+                    "comparison_id": "CMP01",
+                    "ref_a": "[1]",
+                    "ref_b": "[2]",
+                    "comparison_validity": "not_comparable",
+                    "reason": "Different datasets",
+                }
+            ],
+        )
+        prose = "\n".join(f"Study [{i}] analyzes Bench-{i}." for i in range(1, n_keep + 1))
+        (project / "review_draft.md").write_text(
+            "# Multi-Study Calibration Topic: Targeted Evidence Review\n\n"
+            "## 2. Methods\n\nTargeted evidence review, not a PRISMA systematic review.\n\n"
+            f"## 4. Technical Route Synthesis\n\n{prose}\n\n"
+            "## References\n",
+            encoding="utf-8",
+        )
+        sync_res = subprocess.run(
+            [sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(project)],
+            cwd=PACKAGE_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(sync_res.returncode, 0, sync_res.stderr)
+
+    def _read_rows(self, path: Path) -> list[dict[str, str]]:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            return list(csv.DictReader(handle))
+
+    def test_v01_v02_full_text_contradiction_and_chinese_or_vague_strong_locator(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "v01-v02"
+            self._build_multi_study_project(proj)
+            sc = self._read_rows(proj / "screening.csv")
+            sc[0]["full_text_status"] = "abstract_only"
+            write_csv(proj, "screening.csv", sc)
+            ev = self._read_rows(proj / "evidence_table.csv")
+            ev[1]["evidence_locator"] = "论文摘要与官方亮点页"
+            ev[2]["evidence_locator"] = "Paper summary and general overview"
+            write_csv(proj, "evidence_table.csv", ev)
+            code, report = run_lint(proj)
+
+        self.assertEqual(code, 1)
+        msgs = [i["message"] for i in report["issues"]]
+        self.assertTrue(any("full_text_status='abstract_only'" in m for m in msgs))
+        self.assertTrue(any("论文摘要与官方亮点页" in m for m in msgs))
+        self.assertTrue(any("lacks a concrete full-text section" in m for m in msgs))
+
+    def test_v03_empty_claim_and_comparison_conflict_tables_flagged(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "v03"
+            self._build_multi_study_project(proj)
+            write_csv(proj, "claim_registry.csv", [])
+            write_csv(proj, "claim_confidence.csv", [])
+            write_csv(proj, "comparison_matrix.csv", [])
+            write_csv(proj, "conflict_matrix.csv", [])
+            code, report = run_lint(proj)
+
+        self.assertEqual(code, 1)
+        msgs = [i["message"] for i in report["issues"]]
+        self.assertTrue(any("claim_registry.csv is empty" in m for m in msgs))
+        self.assertTrue(any("both comparison_matrix.csv and conflict_matrix.csv are empty" in m for m in msgs))
+
+    def test_v04_v12_pairwise_clone_majority_boilerplate_near_collinearity_and_stubs(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "v04-v12"
+            self._build_multi_study_project(proj)
+            ev = self._read_rows(proj / "evidence_table.csv")
+            for idx, row in enumerate(ev):
+                sent = f"Variant {idx + 1} achieves steady gain on custom benchmark split {idx + 1}."
+                row["method"] = "Method: " + sent
+                row["key_findings"] = sent
+                row["citable_claim"] = sent
+                row["datasets"] = "Standard public dataset" if idx < 5 else "Standard public dataset."
+                row["limitations"] = "N/A" if idx == 0 else f"Limit {idx}"
+                if row["evidence_strength"] == "strong":
+                    row["methodological_quality"] = "high" if idx > 0 else "moderate"
+                else:
+                    row["methodological_quality"] = "moderate"
+            write_csv(proj, "evidence_table.csv", ev)
+            subprocess.run([sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(proj)], check=True, capture_output=True)
+            _, report = run_lint(proj)
+
+        msgs = [i["message"] for i in report["issues"]]
+        self.assertTrue(any("near-duplicate text across paired analytical" in m for m in msgs))
+        self.assertTrue(any("column 'datasets' repeats" in m for m in msgs))
+        self.assertTrue(any("nearly collinear" in m for m in msgs))
+        self.assertTrue(any("stub/placeholder tokens" in m for m in msgs))
+
+    def test_v05_split_catchall_ranges_flag_masked_papers(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "v05"
+            self._build_multi_study_project(proj, n_keep=12)
+            (proj / "review_draft.md").write_text(
+                "# Topic\n\n## 2. Methods\n\nTargeted review, not systematic.\n\n"
+                "## 4. Synthesis\n\nCluster A [1]–[6] and Cluster B [7]–[12]. Endpoints [1] and [12].\n\n"
+                "## References\n",
+                encoding="utf-8",
+            )
+            subprocess.run([sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(proj)], check=True, capture_output=True)
+            _, report = run_lint(proj)
+
+        self.assertTrue(
+            any("broad multi-ref ranges (>3 refs)" in i["message"] for i in report["issues"])
+        )
+
+    def test_v06_systematic_escape_hatch_blocked(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "v06"
+            self._build_multi_study_project(proj)
+            meta = json.loads((proj / "metadata.json").read_text(encoding="utf-8"))
+            meta["search_mode"] = "systematic"
+            meta["inclusion_criteria"] = []
+            meta["exclusion_criteria"] = []
+            (proj / "metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+            sl = self._read_rows(proj / "search_log.csv")
+            sl[0]["hit_count"] = ""
+            write_csv(proj, "search_log.csv", sl)
+            code, report = run_lint(proj)
+
+        self.assertEqual(code, 1)
+        msgs = [i["message"] for i in report["issues"]]
+        self.assertTrue(any("non-systematic search_mode" in m for m in msgs))
+        self.assertTrue(any("non-empty inclusion_criteria" in m for m in msgs))
+        self.assertTrue(any("query_or_seed and hit_count" in m for m in msgs))
+
+    def test_v07_claim_partial_contradiction_and_ghost_section(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "v07"
+            self._build_multi_study_project(proj)
+            cl = self._read_rows(proj / "claim_registry.csv")
+            cl[0]["supporting_refs"] = "[5], [6]"
+            cl[0]["partial_dependency"] = "none"
+            cl[0]["confidence"] = "high"
+            cl[0]["draft_section"] = "99.9 Ghost Section"
+            write_csv(proj, "claim_registry.csv", cl)
+            subprocess.run([sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(proj)], check=True, capture_output=True)
+            code, report = run_lint(proj)
+
+        self.assertEqual(code, 1)
+        msgs = [i["message"] for i in report["issues"]]
+        self.assertTrue(any("exclusively by partial studies" in m and "partial_dependency='none'" in m for m in msgs))
+        self.assertTrue(any("exclusively by partial studies" in m and "confidence='high'" in m for m in msgs))
+        self.assertTrue(any("not found in review_draft.md headings" in m for m in msgs))
+
+    def test_v08_v09_v10_v11_duplicates_drift_window_cn_placeholders_and_fake_verified_bib(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "v08-v11"
+            self._build_multi_study_project(proj)
+            sc = self._read_rows(proj / "screening.csv")
+            ev = self._read_rows(proj / "evidence_table.csv")
+            bm = self._read_rows(proj / "bibliometrics.csv")
+            # V08: duplicate study_id, DOI, and version_relation='duplicate' kept
+            sc[4]["version_relation"] = "duplicate"
+            sc[4]["study_id"] = sc[0]["study_id"]
+            sc[4]["doi"] = sc[0]["doi"]
+            ev[4]["study_id"] = ev[0]["study_id"]
+            ev[4]["doi"] = ev[0]["doi"]
+            # V09: out-of-window year + cross-table title/doi drift
+            sc[0]["year"] = "2018"
+            ev[0]["year"] = "2018"
+            ev[1]["title"] = "Completely Unrelated Hallucinated Study"
+            # V10: Chinese placeholder in screening + English placeholder in evidence_table
+            sc[2]["authors"] = "官网作者列表（待核实）"
+            ev[3]["authors"] = "Authors listed on IEEE official record"
+            # V11: verified with blank metrics + non-numeric JIF
+            bm[0]["bibliometric_status"] = "verified"
+            bm[1]["bibliometric_status"] = "verified"
+            bm[1]["journal_impact_factor"] = "bad_jif"
+            write_csv(proj, "screening.csv", sc)
+            write_csv(proj, "evidence_table.csv", ev)
+            write_csv(proj, "bibliometrics.csv", bm)
+            subprocess.run([sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(proj)], check=True, capture_output=True)
+            code, report = run_lint(proj)
+
+        self.assertEqual(code, 1)
+        msgs = [i["message"] for i in report["issues"]]
+        self.assertTrue(any("version_relation='duplicate'" in m for m in msgs))
+        self.assertTrue(any("duplicate study_id among kept records" in m for m in msgs))
+        self.assertTrue(any("duplicate DOI among kept records" in m for m in msgs))
+        self.assertTrue(any("falls outside metadata window" in m for m in msgs))
+        self.assertTrue(any("title differs from screening.csv" in m for m in msgs))
+        self.assertTrue(any("官网作者列表" in m for m in msgs))
+        self.assertTrue(any("Authors listed on IEEE official record" in m for m in msgs))
+        self.assertTrue(any("all metric fields are blank" in m for m in msgs))
+        self.assertTrue(any("invalid journal_impact_factor" in m for m in msgs))
+
+
+class BibTeXAndVerifyCitationsTests(unittest.TestCase):
+    def test_sync_derived_exports_bibtex_and_csl_json_and_imports_deduped_bib_seeds(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "bib-roundtrip"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(PACKAGE_ROOT / "scripts" / "init_review_project.py"),
+                    "--output",
+                    str(proj),
+                    "--topic",
+                    "BibTeX Roundtrip Topic",
+                    "--start-year",
+                    "2024",
+                    "--end-year",
+                    "2026",
+                ],
+                cwd=PACKAGE_ROOT,
+                check=True,
+                capture_output=True,
+            )
+            seed_bib = Path(directory) / "seeds.bib"
+            seed_bib.write_text(
+                "@article{smith2025graph,\n"
+                "  author = {Alice Smith and Bob Jones},\n"
+                "  title = {{Graph Learning for Robotics}},\n"
+                "  journal = {IEEE Robotics Letters},\n"
+                "  year = {2025},\n"
+                "  doi = {10.1109/LRA.2025.0001}\n"
+                "}\n\n"
+                "@inproceedings{lee2026pose,\n"
+                "  author = {Min Lee},\n"
+                "  title = {Fast Pose Estimation},\n"
+                "  booktitle = {CVPR},\n"
+                "  year = {2026},\n"
+                "  url = {https://openaccess.thecvf.com/lee2026}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            # First import should add 2 unique candidates
+            res1 = subprocess.run(
+                [sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(proj), "--import-bib", str(seed_bib)],
+                cwd=PACKAGE_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            out1 = json.loads(res1.stdout)
+            self.assertEqual(out1["synced"]["imported_bib_records"], 2)
+
+            # Second import of same .bib should deduplicate and add 0
+            res2 = subprocess.run(
+                [sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(proj), "--import-bib", str(seed_bib)],
+                cwd=PACKAGE_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            out2 = json.loads(res2.stdout)
+            self.assertEqual(out2["synced"]["imported_bib_records"], 0)
+
+            # Mark R01 kept and populate evidence_table -> sync_derived should export references.bib & references.csl.json
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sc_rows = list(csv.DictReader(handle))
+            sc_rows[0]["pass_a_decision"] = "keep"
+            sc_rows[0]["pass_b_decision"] = "keep"
+            sc_rows[0]["final_decision"] = "keep"
+            sc_rows[0]["full_text_status"] = "full_text"
+            sc_rows[1]["pass_a_decision"] = "exclude"
+            sc_rows[1]["pass_b_decision"] = "not_applicable"
+            sc_rows[1]["final_decision"] = "exclude"
+            sc_rows[1]["pass_a_reason"] = "Excluded for test"
+            write_csv(proj, "screening.csv", sc_rows)
+
+            ev = {
+                **empty_row("evidence_table.csv"),
+                "record_id": sc_rows[0]["record_id"],
+                "study_id": sc_rows[0]["study_id"],
+                "ref_no": "[1]",
+                "cite_key": "smith2025graph",
+                "title": sc_rows[0]["title"],
+                "authors": sc_rows[0]["authors"],
+                "year": sc_rows[0]["year"],
+                "venue": sc_rows[0]["venue"],
+                "doi": sc_rows[0]["doi"],
+                "evidence_strength": "strong",
+                "evidence_locator": "Sec. 4, Table 1, p. 5",
+                "methodological_quality": "high",
+                "source_url": sc_rows[0]["source_url"],
+            }
+            write_csv(proj, "evidence_table.csv", [ev])
+            res3 = subprocess.run(
+                [sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(proj)],
+                cwd=PACKAGE_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertTrue(json.loads(res3.stdout)["synced"]["bib_and_csl_exported"])
+            bib_text = (proj / "references.bib").read_text(encoding="utf-8")
+            csl_data = json.loads((proj / "references.csl.json").read_text(encoding="utf-8"))
+            self.assertIn("@article{smith2025graph,", bib_text)
+            self.assertIn("Alice Smith and Bob Jones", bib_text)
+            self.assertIn("doi = {10.1109/LRA.2025.0001}", bib_text)
+            self.assertEqual(len(csl_data), 1)
+            self.assertEqual(csl_data[0]["id"], "smith2025graph")
+            self.assertEqual(csl_data[0]["DOI"], "10.1109/LRA.2025.0001")
+
+    def test_verify_citations_offline_mocked_cascade(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "verify-mock"
+            create_fixture(proj)
+            sc_rows = [
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": "R01",
+                    "study_id": "S01",
+                    "title": "Real Verified Paper on Spacecraft Pose",
+                    "authors": "Eva A. M. van Dis; Bob Jones",
+                    "year": "2025",
+                    "venue": "Science",
+                    "doi": "10.1000/real.2025.1",
+                    "final_decision": "keep",
+                },
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": "R02",
+                    "study_id": "S02",
+                    "title": "Chimeric Hallucinated Paper Title",
+                    "authors": "Mallory Fake",
+                    "year": "2025",
+                    "venue": "Nature",
+                    "doi": "10.1000/chimera.2025.2",
+                    "final_decision": "keep",
+                },
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": "R03",
+                    "study_id": "S03",
+                    "title": "Retracted Study on Materials Discovery",
+                    "authors": "Jane Doe",
+                    "year": "2024",
+                    "venue": "arXiv",
+                    "doi": "10.48550/arXiv.2412.17866",
+                    "source_url": "https://arxiv.org/abs/2412.17866",
+                    "final_decision": "keep",
+                },
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": "R04",
+                    "study_id": "S04",
+                    "title": "Conference Paper Without Crossref DOI",
+                    "authors": "Lin Chen",
+                    "year": "2025",
+                    "venue": "ICLR",
+                    "doi": "",
+                    "source_url": "https://openreview.net/forum?id=abc",
+                    "final_decision": "keep",
+                },
+            ]
+            write_csv(proj, "screening.csv", sc_rows)
+
+            def fake_http_get(url: str, **kwargs):
+                if "api.openalex.org/works?filter=doi" in url:
+                    return 200, json.dumps(
+                        {
+                            "results": [
+                                {
+                                    "id": "https://openalex.org/W1",
+                                    "display_name": "Real Verified Paper on Spacecraft Pose",
+                                    "publication_year": 2025,
+                                    "doi": "https://doi.org/10.1000/real.2025.1",
+                                    "is_retracted": False,
+                                    "cited_by_count": 42,
+                                    "open_access": {"oa_url": "https://example.org/r01.pdf"},
+                                    "authorships": [{"author": {"display_name": "Alice Smith"}}],
+                                }
+                            ]
+                        }
+                    ), None
+                if "api.crossref.org/works/10.1000%2Freal.2025.1" in url:
+                    return 200, json.dumps(
+                        {
+                            "message": {
+                                "DOI": "10.1000/real.2025.1",
+                                "title": ["Real Verified Paper on Spacecraft Pose"],
+                                "issued": {"date-parts": [[2025]]},
+                                "author": [{"family": "van Dis"}],
+                            }
+                        }
+                    ), None
+                if "api.crossref.org/works/10.1000%2Fchimera.2025.2" in url:
+                    return 200, json.dumps(
+                        {
+                            "message": {
+                                "DOI": "10.1000/chimera.2025.2",
+                                "title": ["Totally Different Real Article on Marine Biology"],
+                                "issued": {"date-parts": [[2025]]},
+                                "author": [{"family": "Other"}],
+                            }
+                        }
+                    ), None
+                if "export.arxiv.org/api/query" in url:
+                    xml_body = (
+                        '<?xml version="1.0" encoding="UTF-8"?>'
+                        '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">'
+                        "<entry>"
+                        "<title>Retracted Study on Materials Discovery</title>"
+                        "<published>2024-12-20T00:00:00Z</published>"
+                        "<summary>This paper has been withdrawn by the author.</summary>"
+                        "<author><name>Jane Doe</name></author>"
+                        "</entry></feed>"
+                    )
+                    return 200, xml_body, None
+                if "api.openalex.org/works?search=" in url:
+                    return 200, json.dumps(
+                        {
+                            "results": [
+                                {
+                                    "id": "https://openalex.org/W4",
+                                    "display_name": "Conference Paper Without Crossref DOI",
+                                    "publication_year": 2025,
+                                    "doi": "",
+                                    "is_retracted": False,
+                                    "cited_by_count": 11,
+                                    "authorships": [{"author": {"display_name": "Lin Chen"}}],
+                                }
+                            ]
+                        }
+                    ), None
+                return 404, None, None
+
+            with mock.patch.object(verify_citations, "http_get_text", side_effect=fake_http_get):
+                report = verify_citations.verify_project(proj, mailto="test@example.org")
+
+        self.assertEqual(report["status"], "fail")
+        self.assertEqual(report["summary"]["verified"], 2)
+        self.assertEqual(report["summary"]["title_mismatch_chimera"], 1)
+        self.assertEqual(report["summary"]["retracted"], 1)
+        by_id = {r["record_id"]: r for r in report["records"]}
+        self.assertEqual(by_id["R01"]["status"], "verified")
+        self.assertTrue(by_id["R01"]["first_author_matched"])
+        self.assertEqual(by_id["R01"]["cited_by_count"], 42)
+        self.assertEqual(by_id["R02"]["status"], "title_mismatch_chimera")
+        self.assertEqual(by_id["R03"]["status"], "retracted")
+        self.assertEqual(by_id["R04"]["status"], "verified")
 
 
 if __name__ == "__main__":

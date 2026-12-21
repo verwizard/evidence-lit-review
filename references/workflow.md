@@ -37,7 +37,8 @@ not_verified: Full ablation table, dataset split sizes, and optimizer schedule.
 
 ## Degraded-mode and paywall SOP
 
-- **Real author names required**: Always extract actual author names (from publisher headers, DOI/Crossref metadata, DBLP, or official proceedings). Never write placeholders like `"Authors listed on Elsevier official record"`. If basic bibliographic identity (title, real authors, year, venue) cannot be verified from any authoritative source, exclude the record in Pass B (`unverifiable bibliographic record`).
+- **Real author names required**: Always extract actual author names (from publisher headers, DOI/Crossref metadata, DBLP, or official proceedings). Never write placeholders like `"Authors listed on Elsevier official record"` or `"官网作者列表"`. If basic bibliographic identity (title, real authors, year, venue) cannot be verified from any authoritative source, exclude the record in Pass B (`unverifiable bibliographic record`).
+- **Non-DOI ML/AI conference proceedings (PMLR, OpenReview, CVF, ACL Anthology)**: When a peer-reviewed conference paper has no official publisher Crossref DOI, leave `doi` blank (`""`) and put the canonical proceedings URL in `source_url`. Reserve `10.48550/arXiv.*` DOIs strictly for actual arXiv preprint rows so formal conference records are never conflated with preprints.
 - **Paywalled full text**: Set `full_text_status = abstract_only` (or `partial_text`), `evidence_strength = partial`, and mark uncheckable inner details explicitly as `not_verified (paywalled full text)` instead of inventing generic filler.
 - **Unavailable bibliometric APIs**: Leave unverified numeric cells blank, record the attempted source and date, and set `bibliometric_status = not_verified` (or `partial` when `conference_tier` is verified from official proceedings while `citation_count` is unavailable; reserve `not_applicable` for cases where no indicator applies at all).
 
@@ -45,9 +46,10 @@ not_verified: Full ablation table, dataset split sizes, and optimizer schedule.
 
 1. Register synthesis claims in `claim_registry.csv` before writing prose. Populate concrete `[ref] locator` pairs in `evidence_locators` (never `"See evidence_table.csv"`), claim-specific `sensitivity_without_partial`, and `contradicting_refs` / `boundary_conditions`.
 2. Ensure every kept reference appears in at least one row of `evidence_matrix_by_route.csv`, and use `comparison_matrix.csv` / `conflict_matrix.csv` for protocol-checked comparisons and heterogeneity analysis.
-3. Write `review_draft.md` citing every kept study individually in the analytical sections (do not mask uncited papers behind a single `[1]–[N]` catch-all range).
-4. Run `scripts/sync_derived.py <project_dir>` to deterministically generate `reference_map.csv`, `claim_confidence.csv`, `coverage_audit.csv`, `metadata.json` counts, and the formatted `## 参考文献` / `## References` list in `review_draft.md`.
-5. Run `scripts/review_lint.py <project_dir>` and resolve all errors and warnings before delivery.
+3. Write `review_draft.md` citing every kept study specifically in the analytical sections using plain bracketed numbers such as `[1]`, `[2]` (never wrap citation markers in inline code backticks like `` `[1]` ``, which `review_lint.py` strips as code; do not mask uncited papers behind broad catch-all ranges wider than 3 studies).
+4. Run `scripts/sync_derived.py <project_dir>` to deterministically generate `reference_map.csv`, `claim_confidence.csv`, `coverage_audit.csv`, `references.bib`, `references.csl.json`, `metadata.json` counts, and the formatted `## 参考文献` / `## References` list in `review_draft.md` (use `--import-bib <file.bib>` beforehand to seed candidates from an existing BibTeX bibliography).
+5. When network access is available, run `scripts/verify_citations.py <project_dir>` to check DOIs, arXiv records, title similarity (catching chimeric citations), and retractions against Crossref, OpenAlex, and arXiv.
+6. Run `scripts/review_lint.py <project_dir>` and resolve all errors and warnings before delivery.
 
 See [references/mini-example.md](mini-example.md) for a two-study calibration example.
 

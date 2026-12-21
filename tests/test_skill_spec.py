@@ -156,6 +156,17 @@ class SkillSpecTests(unittest.TestCase):
         changelog = (PACKAGE_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn(f"## [{version}]", changelog)
 
+    def test_all_cli_scripts_are_linked_in_skill_md(self) -> None:
+        skill_md = (PACKAGE_ROOT / "SKILL.md").read_text(encoding="utf-8")
+        for script_name in (
+            "scripts/init_review_project.py",
+            "scripts/sync_derived.py",
+            "scripts/verify_citations.py",
+            "scripts/review_lint.py",
+        ):
+            self.assertIn(f"({script_name})", skill_md, f"{script_name} should be linked from SKILL.md")
+            self.assertTrue((PACKAGE_ROOT / script_name).is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -83,7 +83,7 @@ def build_draft(topic: str, search_mode: str, lang: str) -> str:
 
 def build_metadata(args: argparse.Namespace) -> dict:
     review_type = args.review_type or (
-        "protocol-backed systematic review" if args.search_mode == "systematic" else "structured evidence review"
+        "protocol-backed systematic review" if args.search_mode == "systematic" else "targeted evidence review"
     )
     notes = [
         "Complete criteria, provenance, and counts as the review progresses.",

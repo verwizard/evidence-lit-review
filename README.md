@@ -88,13 +88,14 @@ Agent 会新建一个独立的综述项目文件夹。普通用户建议先看�
 - `SKILL.md`：Agent 执行文献综述时遵循的核心说明与开放标准元数据。
 - `agents/openai.yaml`：Skill 在 Codex 界面中的显示名称和默认提示语。
 - `scripts/init_review_project.py`：创建空白综述项目（支持 `targeted`/`systematic` 模式、中英双语模板自动识别与 UTF-8 BOM 编码）。
-- `scripts/sync_derived.py`：从源表确定性生成 `reference_map.csv`、`claim_confidence.csv`、`coverage_audit.csv`、更新 `metadata.json` 计数并渲染正文参考文献列表。
-- `scripts/review_lint.py`：检查全部项目表的结构、受控词表、跨表引用、反敷衍规则与证据边界。
+- `scripts/sync_derived.py`：从源表确定性生成 `reference_map.csv`、`claim_confidence.csv`、`coverage_audit.csv`、`references.bib`、`references.csl.json`，支持 `--import-bib` 导入 `.bib` 种子文献，更新 `metadata.json` 计数并渲染正文参考文献列表。
+- `scripts/verify_citations.py`：基于 Python 标准库级联查询 Crossref / OpenAlex / arXiv API，核验 DOI 存在性、标题一致性（拦截嵌合体伪造引文）与撤稿状态，生成 `citation_verification_report.json`。
+- `scripts/review_lint.py`：检查全部项目表的结构、受控词表、跨表书目与状态一致性、去重防双计、反敷衍规则与证据边界。
 - `scripts/schema.py`：统一定义各 CSV 表字段与受控枚举词表。
 - `references/`：详细工作流与降级策略（`workflow.md`）、字段与词表契约（`schemas.md`）、合成校准微示例（`mini-example.md`）及脚本 CLI 参数参考（`scripts-cli.md`）。
 - `tests/`：通用脚本自动化测试（`test_scripts.py`）与 Skill 包规范自检守卫测试（`test_skill_spec.py`）。
 - `CHANGELOG.md`：语义化版本变更记录。
-- `requirements.txt`：运行环境说明；脚本仅使用 Python 标准库（建议 Python 3.10+）。
+- `requirements.txt`：运行环境说明；脚本仅使用 Python 标准库（兼容 Python 3.8+）。
 
 正常调用时，Agent 会自动初始化项目、同步派生表并执行 lint，无需手动操作 CSV 或脚本。
 
@@ -115,8 +116,12 @@ python "$SkillDir\scripts\init_review_project.py" `
   --cutoff-date <YYYY-MM-DD> `
   --lang auto
 
-# 填写完源表与正文后执行派生同步与校验
+# 可选：从已有 BibTeX 文件导入种子候选集
+python "$SkillDir\scripts\sync_derived.py" "D:\review-project" --import-bib "D:\seeds.bib"
+
+# 填写完源表与正文后执行派生同步（含 references.bib / references.csl.json）、API 引文真伪核验与结构语义校验
 python "$SkillDir\scripts\sync_derived.py" "D:\review-project" --assign-missing-refs
+python "$SkillDir\scripts\verify_citations.py" "D:\review-project" --mailto "you@example.edu"
 python "$SkillDir\scripts\review_lint.py" "D:\review-project"
 ```
 
@@ -133,12 +138,16 @@ python3 "$SKILL_DIR/scripts/init_review_project.py" \
   --cutoff-date <YYYY-MM-DD> \
   --lang auto
 
-# 填写完源表与正文后执行派生同步与校验
+# 可选：从已有 BibTeX 文件导入种子候选集
+python3 "$SKILL_DIR/scripts/sync_derived.py" "./review-project" --import-bib "./seeds.bib"
+
+# 填写完源表与正文后执行派生同步（含 references.bib / references.csl.json）、API 引文真伪核验与结构语义校验
 python3 "$SKILL_DIR/scripts/sync_derived.py" "./review-project" --assign-missing-refs
+python3 "$SKILL_DIR/scripts/verify_citations.py" "./review-project" --mailto "you@example.edu"
 python3 "$SKILL_DIR/scripts/review_lint.py" "./review-project"
 ```
 
-`review_lint.py` 能确定性检查表结构、词表枚举、编号映射、正文引用覆盖与证据边界标注，但论文原始实验结论在现实中是否属实仍需结合原文核查。
+`review_lint.py` 能确定性检查表结构、词表枚举、跨表一致性、编号映射、正文引用覆盖与证据边界标注；`verify_citations.py` 可联网对照 Crossref / OpenAlex / arXiv 核验 DOI 存在性、标题匹配度与撤稿状态；论文具体实验结论仍需结合原文核查。
 
 在仓库根目录运行全量自动化测试（脚本功能测试 + Skill 规范自检）：
 

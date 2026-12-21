@@ -1,10 +1,10 @@
 ---
 name: lit-review-v2
-description: "Builds targeted, evidence-traceable literature reviews (定向证据文献综述) from a research topic, paper set, PDF folder, DOI list, or prior review project after a cutoff date (增量更新). Use when tasks require two-stage screening (文献筛选), paper-level evidence tables (证据表), claim-to-source locators, technical-route synthesis, protocol-aware conflict analysis, or review lint. Do not use for single-paper reading notes, brief informal Q&A, citation-style reformatting only, or database-exhaustive PRISMA systematic reviews unless the user supplies a complete systematic-search protocol and export."
+description: "Builds targeted, evidence-traceable literature reviews (定向证据文献综述) optimized for STEM, AI, and empirical research from a topic, paper set, PDF folder, DOI/BibTeX list, or prior review after a cutoff date (增量更新). Use when tasks require two-stage screening (文献筛选), paper-level evidence tables (证据表), claim-to-source locators, technical-route synthesis, protocol-aware conflict analysis, citation verification, or BibTeX export; keep short Related Work or 国内外研究现状 requests (<5 papers) lightweight inline without empty CSV scaffolds. Do not use for single-paper reading notes, brief informal Q&A, citation-style reformatting only, statistical meta-analysis pooling, non-empirical humanities essays, or database-exhaustive PRISMA systematic reviews without a user-supplied protocol and export."
 license: MIT
-compatibility: "Requires Python >= 3.10 (standard library only) for optional project scripts; literature search and PDF inspection rely on host agent web/file tools."
+compatibility: "Requires Python >= 3.8 (standard library only) for project scripts; optional API citation verification uses stdlib HTTPS calls to Crossref, OpenAlex, and arXiv; literature search and PDF inspection rely on host agent web/file tools."
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   author: "overwizard ma (@verwizard)"
   short-description: "Evidence-traceable targeted literature reviews"
 ---
@@ -27,14 +27,14 @@ Activate by skill name `lit-review-v2` (for example `$lit-review-v2` in Codex, `
 ## Workflow
 
 1. Define the topic, years, document types, focus, inclusion criteria, exclusion criteria, search mode, cutoff date, output format, and project location. If required scope information is missing, ask the user concise questions before starting the file-backed review. If the user does not specify a project location, create the project under the current workspace using a topic-derived directory name and tell the user where it was created. If the user supplies PDFs, DOI records, or a reference list, treat them as the seed candidate set.
-2. Create or update the project with [scripts/init_review_project.py](scripts/init_review_project.py) when a file-backed project is useful. Record candidate provenance and every search/update family in `search_log.csv`.
+2. Create or update the project with [scripts/init_review_project.py](scripts/init_review_project.py) when a file-backed project is useful (or import existing `.bib` seeds via `scripts/sync_derived.py --import-bib`). Record candidate provenance and every search/update family in `search_log.csv`.
 3. Run Pass A for topical relevance and a minimum evidence requirement. Run Pass B for document type, method clarity, experimental results, duplicate/version relations, and evidence availability. Preserve a reason for every exclusion in `screening.csv`.
 4. Read each kept paper far enough to fill paper-specific rows in `evidence_table.csv` (never repeat one generic boilerplate string across rows or copy identical text across `method`, `key_findings`, and `citable_claim`): dataset, method, comparators, outcomes, key findings, limitations, review relevance, evidence strength, direction, checked content, and a concrete `evidence_locator` such as `Sec. 4, p. 6, Table 3` (`strong` requires full-text locators, never abstract-only).
 5. Register synthesis claims in `claim_registry.csv` with concrete `[ref] locator` pairs before writing narrative. Record supporting and contradicting references, boundary conditions, confidence, and claim-specific partial sensitivity. Use `comparison_matrix.csv` for cross-paper comparisons that pass protocol checks.
 6. Synthesize normalized technical routes and conflicts in `evidence_matrix_by_route.csv` and `conflict_matrix.csv` (aligning `technical_route` names with `evidence_table.csv` and covering all kept studies). Preserve heterogeneity instead of forcing a single ranking.
-7. Write `review_draft.md` citing every kept study individually in the analytical prose. Run [scripts/sync_derived.py](scripts/sync_derived.py) to deterministically populate `reference_map.csv`, `claim_confidence.csv`, `coverage_audit.csv`, `metadata.json` counts, and the rendered reference list in `review_draft.md`, then run [scripts/review_lint.py](scripts/review_lint.py) and resolve all errors and warnings before delivery.
+7. Write `review_draft.md` citing every kept study specifically in the analytical prose using plain bracketed numbers `[1]`, `[2]` (never wrapped in inline code backticks). Run [scripts/sync_derived.py](scripts/sync_derived.py) to deterministically populate `reference_map.csv`, `claim_confidence.csv`, `coverage_audit.csv`, `references.bib`, `references.csl.json`, `metadata.json` counts, and the rendered reference list in `review_draft.md`. When network access is available, run [scripts/verify_citations.py](scripts/verify_citations.py) to check DOIs, arXiv records, title fidelity, and retractions against Crossref/OpenAlex/arXiv, then run [scripts/review_lint.py](scripts/review_lint.py) and resolve all errors and warnings before delivery.
 
-Read [references/workflow.md](references/workflow.md) for quality red lines and paywall fallback SOP, [references/schemas.md](references/schemas.md) for controlled vocabularies and schemas, [references/mini-example.md](references/mini-example.md) for a two-study calibration example, and [references/scripts-cli.md](references/scripts-cli.md) for CLI flags and exit codes. Use the scripts only when a file-backed project or deterministic lint is useful; ordinary inline answers do not need empty CSV files.
+Read [references/workflow.md](references/workflow.md) for quality red lines and paywall fallback SOP, [references/schemas.md](references/schemas.md) for controlled vocabularies and schemas, [references/mini-example.md](references/mini-example.md) for a two-study calibration example, and [references/scripts-cli.md](references/scripts-cli.md) for CLI flags and exit codes. Use the scripts only when a file-backed project or deterministic lint is useful; short inline Related Work or Q&A answers (<5 papers) do not need empty CSV files.
 
 ## Deliverables
 
@@ -48,7 +48,8 @@ The standard project contains:
 - `coverage_audit.csv` for coverage and concentration checks;
 - `bibliometrics.csv` for optional, dated venue and citation annotations (created for new projects; legacy projects may omit it);
 - `review_draft.md` for the narrative draft and rendered reference list;
-- `review_lint_report.json` for the final consistency report.
+- `references.bib` and `references.csl.json` for deterministic BibTeX/LaTeX/Zotero export;
+- `citation_verification_report.json` (when `verify_citations.py` is run) and `review_lint_report.json` for external bibliographic verification and internal consistency reporting.
 
 When the user requests bilingual terminology, write technical terms in the narrative as `English term（中文术语）` on first and subsequent uses where clarity benefits; preserve official paper titles and venue names.
 

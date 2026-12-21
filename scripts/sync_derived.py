@@ -20,6 +20,7 @@ except ImportError:  # pragma: no cover - supports python -m scripts.sync_derive
 REF_HEADING_RE = re.compile(r"^(##\s+(?:参考文献|References)\s*)$", re.MULTILINE)
 NEXT_H2_RE = re.compile(r"^##\s+\S", re.MULTILINE)
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+BIB_ENTRY_START_RE = re.compile(r"@([A-Za-z]+)\s*([\{\(])")
 
 
 def cell(row: dict, column: str) -> str:
@@ -278,6 +279,341 @@ def sync_draft_references(draft_text: str, reference_map: list[dict[str, str]]) 
     return f"{trimmed}\n\n{heading}\n\n{entries_block}\n"
 
 
+def _normalize_doi(doi: str) -> str:
+    return re.sub(r"^https?://(?:dx\.)?doi\.org/", "", (doi or "").strip(), flags=re.IGNORECASE)
+
+
+def _normalize_title_key(title: str) -> str:
+    return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", (title or "").lower())
+
+
+def _bibtex_escape(value: str) -> str:
+    return (value or "").replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+
+
+def _split_authors(authors_raw: str) -> list[str]:
+    if not authors_raw:
+        return []
+    if ";" in authors_raw:
+        return [a.strip() for a in authors_raw.split(";") if a.strip()]
+    return [a.strip() for a in re.split(r"\s+and\s+", authors_raw) if a.strip()]
+
+
+def _make_cite_key(row: dict[str, str], used_keys: set[str]) -> str:
+    raw = re.sub(r"[^A-Za-z0-9_:\-]", "", cell(row, "cite_key"))
+    if not raw:
+        authors = _split_authors(cell(row, "authors"))
+        first_token = "ref"
+        if authors:
+            first_author = authors[0]
+            surname = first_author.split(",", 1)[0] if "," in first_author else first_author.split()[-1]
+            cleaned = re.sub(r"[^A-Za-z0-9]", "", surname).lower()
+            if cleaned:
+                first_token = cleaned
+        year = cell(row, "year") or "nd"
+        rec_id = re.sub(r"[^A-Za-z0-9]", "", cell(row, "record_id")).lower()
+        raw = f"{first_token}{year}_{rec_id}" if rec_id else f"{first_token}{year}"
+    candidate = raw
+    suffix = 2
+    while candidate in used_keys:
+        candidate = f"{raw}_{suffix}"
+        suffix += 1
+    used_keys.add(candidate)
+    return candidate
+
+
+def _infer_entry_types(doc_type: str, venue_type: str) -> tuple[str, str, str]:
+    """Return (bibtex_type, bibtex_venue_field, csl_type)."""
+    combined = f"{doc_type} {venue_type}".lower()
+    if "conference" in combined or "workshop" in combined or "proceeding" in combined:
+        return "inproceedings", "booktitle", "paper-conference"
+    if "book" in combined or "chapter" in combined:
+        return "incollection", "booktitle", "chapter"
+    if "preprint" in combined or "arxiv" in combined or "thesis" in combined:
+        return "misc", "howpublished", "article"
+    return "article", "journal", "article-journal"
+
+
+def build_bibtex_and_csl(
+    reference_map: list[dict[str, str]],
+    screening: list[dict[str, str]],
+    bibliometrics: list[dict[str, str]],
+) -> tuple[str, list[dict[str, object]]]:
+    sc_by_id = {cell(r, "record_id"): r for r in screening if cell(r, "record_id")}
+    bib_by_id = {cell(r, "record_id"): r for r in bibliometrics if cell(r, "record_id")}
+    used_keys: set[str] = set()
+    bib_blocks: list[str] = []
+    csl_items: list[dict[str, object]] = []
+
+    for row in reference_map:
+        rec_id = cell(row, "record_id")
+        sc = sc_by_id.get(rec_id, {})
+        bm = bib_by_id.get(rec_id, {})
+        cite_key = _make_cite_key(row, used_keys)
+        bib_type, venue_field, csl_type = _infer_entry_types(cell(sc, "document_type"), cell(bm, "venue_type"))
+
+        authors_list = _split_authors(cell(row, "authors"))
+        title = cell(row, "title") or "Untitled"
+        year = cell(row, "year")
+        venue = cell(row, "venue")
+        doi = _normalize_doi(cell(row, "doi"))
+        url = cell(row, "source_url")
+        strength = cell(row, "evidence_strength")
+
+        fields: list[tuple[str, str]] = []
+        if authors_list:
+            fields.append(("author", " and ".join(authors_list)))
+        fields.append(("title", f"{{{title}}}"))
+        if venue:
+            fields.append((venue_field, venue))
+        if year:
+            fields.append(("year", year))
+        if doi:
+            fields.append(("doi", doi))
+        if url:
+            fields.append(("url", url))
+        if strength == "partial":
+            fields.append(("note", "partial evidence"))
+
+        body_lines = [f"  {k} = {{{v}}}" for k, v in fields]
+        bib_blocks.append(f"@{bib_type}{{{cite_key},\n" + ",\n".join(body_lines) + "\n}")
+
+        csl_authors: list[dict[str, str]] = []
+        for author_name in authors_list:
+            if "," in author_name:
+                fam, giv = [p.strip() for p in author_name.split(",", 1)]
+                csl_authors.append({"family": fam, "given": giv} if giv else {"family": fam})
+            else:
+                parts = author_name.split()
+                if len(parts) >= 2:
+                    csl_authors.append({"given": " ".join(parts[:-1]), "family": parts[-1]})
+                else:
+                    csl_authors.append({"literal": author_name})
+
+        csl_item: dict[str, object] = {
+            "id": cite_key,
+            "type": csl_type,
+            "title": title,
+        }
+        if csl_authors:
+            csl_item["author"] = csl_authors
+        if year.isdigit():
+            csl_item["issued"] = {"date-parts": [[int(year)]]}
+        if venue:
+            csl_item["container-title"] = venue
+        if doi:
+            csl_item["DOI"] = doi
+        if url:
+            csl_item["URL"] = url
+        if strength == "partial":
+            csl_item["note"] = "partial evidence"
+        csl_items.append(csl_item)
+
+    bib_text = ("\n\n".join(bib_blocks) + "\n") if bib_blocks else ""
+    return bib_text, csl_items
+
+
+def _strip_bib_braces(val: str) -> str:
+    s = val.strip()
+    while len(s) >= 2 and ((s[0] == "{" and s[-1] == "}") or (s[0] == '"' and s[-1] == '"')):
+        s = s[1:-1].strip()
+    return re.sub(r"\s+", " ", s.replace("{", "").replace("}", "")).strip()
+
+
+def parse_bibtex_entries(text: str) -> list[dict[str, str]]:
+    """Parse standard BibTeX entries using a stdlib-only balanced-brace scanner."""
+    entries: list[dict[str, str]] = []
+    pos = 0
+    length = len(text)
+    while pos < length:
+        match = BIB_ENTRY_START_RE.search(text, pos)
+        if not match:
+            break
+        entry_type = match.group(1).lower()
+        open_ch = match.group(2)
+        close_ch = "}" if open_ch == "{" else ")"
+        start_idx = match.end()
+        depth = 1
+        idx = start_idx
+        while idx < length and depth > 0:
+            ch = text[idx]
+            if ch == open_ch:
+                depth += 1
+            elif ch == close_ch:
+                depth -= 1
+            idx += 1
+        pos = idx
+        if entry_type in {"comment", "preamble", "string"}:
+            continue
+        raw_body = text[start_idx : idx - 1].strip()
+        comma_idx = raw_body.find(",")
+        if comma_idx == -1:
+            continue
+        cite_key = raw_body[:comma_idx].strip()
+        fields_str = raw_body[comma_idx + 1 :]
+        record: dict[str, str] = {"_type": entry_type, "_key": cite_key}
+
+        # Parse key = value pairs with balanced braces/quotes
+        f_pos = 0
+        f_len = len(fields_str)
+        while f_pos < f_len:
+            while f_pos < f_len and fields_str[f_pos] in " \t\r\n,":
+                f_pos += 1
+            if f_pos >= f_len:
+                break
+            eq_idx = fields_str.find("=", f_pos)
+            if eq_idx == -1:
+                break
+            field_name = fields_str[f_pos:eq_idx].strip().lower()
+            v_pos = eq_idx + 1
+            while v_pos < f_len and fields_str[v_pos] in " \t\r\n":
+                v_pos += 1
+            if v_pos >= f_len:
+                break
+            if fields_str[v_pos] == "{":
+                b_depth = 1
+                v_end = v_pos + 1
+                while v_end < f_len and b_depth > 0:
+                    if fields_str[v_end] == "{":
+                        b_depth += 1
+                    elif fields_str[v_end] == "}":
+                        b_depth -= 1
+                    v_end += 1
+                raw_val = fields_str[v_pos:v_end]
+                f_pos = v_end
+            elif fields_str[v_pos] == '"':
+                v_end = v_pos + 1
+                while v_end < f_len:
+                    if fields_str[v_end] == '"' and fields_str[v_end - 1] != "\\":
+                        v_end += 1
+                        break
+                    v_end += 1
+                raw_val = fields_str[v_pos:v_end]
+                f_pos = v_end
+            else:
+                comma_end = fields_str.find(",", v_pos)
+                v_end = f_len if comma_end == -1 else comma_end
+                raw_val = fields_str[v_pos:v_end]
+                f_pos = v_end
+            if field_name:
+                record[field_name] = _strip_bib_braces(raw_val)
+        entries.append(record)
+    return entries
+
+
+def import_bibtex_seeds(
+    bib_path: Path,
+    screening: list[dict[str, str]],
+    search_log: list[dict[str, str]],
+) -> tuple[int, list[str]]:
+    """Append deduplicated BibTeX seed entries into screening and search_log lists."""
+    entries = parse_bibtex_entries(bib_path.read_text(encoding="utf-8-sig"))
+    existing_dois = {_normalize_doi(cell(r, "doi")).lower() for r in screening if cell(r, "doi")}
+    existing_titles = {_normalize_title_key(cell(r, "title")) for r in screening if cell(r, "title")}
+
+    used_r_nums = [
+        int(m.group(1))
+        for r in screening
+        if (m := re.fullmatch(r"R(\d+)", cell(r, "record_id")))
+    ]
+    next_r = (max(used_r_nums) + 1) if used_r_nums else 1
+    used_s_nums = [
+        int(m.group(1))
+        for r in screening
+        if (m := re.fullmatch(r"S(\d+)", cell(r, "study_id")))
+    ]
+    next_s = (max(used_s_nums) + 1) if used_s_nums else 1
+
+    today = date.today().isoformat()
+    added_ids: list[str] = []
+    source_label = f"BibTeX import ({bib_path.name})"
+    for entry in entries:
+        title = entry.get("title", "").strip()
+        doi = _normalize_doi(entry.get("doi", ""))
+        if not title and not doi:
+            continue
+        if doi and doi.lower() in existing_dois:
+            continue
+        t_key = _normalize_title_key(title)
+        if t_key and t_key in existing_titles:
+            continue
+
+        rec_id = f"R{next_r:02d}"
+        study_id = f"S{next_s:02d}"
+        next_r += 1
+        next_s += 1
+
+        authors_raw = entry.get("author", "")
+        authors_clean = "; ".join(a.strip() for a in re.split(r"\s+and\s+", authors_raw) if a.strip()) if authors_raw else ""
+        venue = entry.get("journal") or entry.get("booktitle") or entry.get("howpublished") or ""
+        etype = entry.get("_type", "article")
+        if etype in {"inproceedings", "conference"}:
+            doc_type = "conference paper"
+        elif etype in {"incollection", "book", "inbook"}:
+            doc_type = "book chapter"
+        elif etype in {"misc", "unpublished"}:
+            doc_type = "preprint"
+        else:
+            doc_type = "journal paper"
+
+        url = entry.get("url", "").strip()
+        if not url and doi:
+            url = f"https://doi.org/{doi}"
+
+        new_row = {field: "" for field in CSV_SCHEMAS["screening.csv"]}
+        new_row.update(
+            {
+                "record_id": rec_id,
+                "study_id": study_id,
+                "title": title,
+                "authors": authors_clean,
+                "year": entry.get("year", "").strip(),
+                "venue": venue,
+                "document_type": doc_type,
+                "doi": doi,
+                "source_url": url,
+                "candidate_source": source_label,
+                "retrieval_date": today,
+                "version_relation": "independent",
+                "full_text_status": "not_checked",
+            }
+        )
+        screening.append(new_row)
+        added_ids.append(rec_id)
+        if doi:
+            existing_dois.add(doi.lower())
+        if t_key:
+            existing_titles.add(t_key)
+
+    if added_ids:
+        used_q = [
+            int(m.group(1))
+            for r in search_log
+            if (m := re.fullmatch(r"Q(\d+)", cell(r, "search_id")))
+        ]
+        next_q = (max(used_q) + 1) if used_q else 1
+        years = [int(r["year"]) for r in screening if cell(r, "record_id") in set(added_ids) and cell(r, "year").isdigit()]
+        q_row = {field: "" for field in CSV_SCHEMAS["search_log.csv"]}
+        q_row.update(
+            {
+                "search_id": f"Q{next_q:02d}",
+                "search_mode": "targeted",
+                "source": source_label,
+                "query_or_seed": f"Seed BibTeX file: {bib_path.name}",
+                "search_date": today,
+                "start_year": str(min(years)) if years else "",
+                "end_year": str(max(years)) if years else "",
+                "hit_count": str(len(entries)),
+                "records_exported_or_added": ", ".join(added_ids),
+                "stopping_rule_note": "Imported user-supplied BibTeX seed bibliography.",
+                "notes": f"Parsed {len(entries)} BibTeX entries; appended {len(added_ids)} unique candidates.",
+            }
+        )
+        search_log.append(q_row)
+
+    return len(added_ids), added_ids
+
+
 def update_metadata_counts(
     metadata: dict,
     screening: list[dict[str, str]],
@@ -318,6 +654,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Do not render or update the reference list section in review_draft.md",
     )
+    parser.add_argument(
+        "--no-bib-export",
+        action="store_true",
+        help="Do not export references.bib and references.csl.json from reference_map.csv",
+    )
+    parser.add_argument(
+        "--import-bib",
+        default=None,
+        help="Import deduplicated seed records from a BibTeX (.bib) file into screening.csv and search_log.csv",
+    )
     args = parser.parse_args(argv)
 
     project = Path(args.project_dir).expanduser().resolve()
@@ -327,12 +673,24 @@ def main(argv: list[str] | None = None) -> int:
     screening_path = project / "screening.csv"
     evidence_path = project / "evidence_table.csv"
     claims_path = project / "claim_registry.csv"
+    search_log_path = project / "search_log.csv"
     metadata_path = project / "metadata.json"
     draft_path = project / "review_draft.md"
 
     screening = read_csv_rows(screening_path)
     evidence = read_csv_rows(evidence_path)
     claims = read_csv_rows(claims_path)
+    search_log = read_csv_rows(search_log_path)
+
+    imported_bib_count = 0
+    if args.import_bib:
+        import_path = Path(args.import_bib).expanduser().resolve()
+        if not import_path.is_file():
+            raise SystemExit(f"BibTeX seed file does not exist: {import_path}")
+        imported_bib_count, _ = import_bibtex_seeds(import_path, screening, search_log)
+        if imported_bib_count > 0:
+            write_csv_rows(screening_path, CSV_SCHEMAS["screening.csv"], screening)
+            write_csv_rows(search_log_path, CSV_SCHEMAS["search_log.csv"], search_log)
 
     if args.assign_missing_refs and assign_missing_ref_nos(evidence):
         write_csv_rows(evidence_path, CSV_SCHEMAS["evidence_table.csv"], evidence)
@@ -351,6 +709,7 @@ def main(argv: list[str] | None = None) -> int:
     write_csv_rows(project / "reference_map.csv", CSV_SCHEMAS["reference_map.csv"], reference_map)
 
     bib_path = project / "bibliometrics.csv"
+    bib_rows: list[dict[str, str]] = []
     if bib_path.exists():
         bib_rows = read_csv_rows(bib_path)
         if bib_rows:
@@ -370,6 +729,16 @@ def main(argv: list[str] | None = None) -> int:
     coverage_audit = build_coverage_audit(screening, evidence, metadata)
     write_csv_rows(project / "coverage_audit.csv", CSV_SCHEMAS["coverage_audit.csv"], coverage_audit)
 
+    bib_exported = False
+    if not args.no_bib_export and reference_map:
+        bib_text, csl_items = build_bibtex_and_csl(reference_map, screening, bib_rows)
+        (project / "references.bib").write_text(bib_text, encoding="utf-8")
+        (project / "references.csl.json").write_text(
+            json.dumps(csl_items, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        bib_exported = True
+
     if not args.no_draft_refs and draft_path.exists() and reference_map:
         draft_text = draft_path.read_text(encoding="utf-8")
         synced_draft = sync_draft_references(draft_text, reference_map)
@@ -384,6 +753,8 @@ def main(argv: list[str] | None = None) -> int:
             "coverage_audit_rows": len(coverage_audit),
             "candidate_count": metadata["candidate_count"],
             "keep_count": metadata["keep_count"],
+            "imported_bib_records": imported_bib_count,
+            "bib_and_csl_exported": bib_exported,
             "draft_references_updated": bool(not args.no_draft_refs and draft_path.exists() and reference_map),
         },
     }

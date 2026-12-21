@@ -48,7 +48,7 @@ coverage_audit.csv:
 dimension,value,n_records,n_keep,n_strong,n_partial,share_keep,flag,notes
 ```
 
-`sync_derived.py` also updates `candidate_count`, `keep_count`, `exclude_count`, `strong_count`, `partial_count`, and `final_year_complete` in `metadata.json`, and renders the numbered `## 参考文献` / `## References` list in `review_draft.md`.
+`sync_derived.py` also updates `candidate_count`, `keep_count`, `exclude_count`, `strong_count`, `partial_count`, and `final_year_complete` in `metadata.json`, exports `references.bib` and `references.csl.json`, and renders the numbered `## 参考文献` / `## References` list in `review_draft.md`.
 
 ## Controlled vocabularies and key column contracts
 

@@ -1,8 +1,24 @@
 # Changelog
 
-All notable changes to `lit-review-v2` will be documented in this file.
+All notable changes to `evidence-lit-review` (formerly `lit-review-v2`) will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [3.0.0] - 2026-12-21
+
+### Added
+- **Stdlib-only academic search, citation snowballing & bibliometrics engine (`scripts/lit_search.py`)**: Batch-queries OpenAlex, Crossref (including automatic fallback on keyless OpenAlex `429`), arXiv Atom API (with boolean/quoted/parenthesized query parsing), and optional Semantic Scholar (`S2_API_KEY` or polite keyless mode); performs backward (`referenced_works` + Crossref reference-graph fallback) and forward (`cites:<WorkID>`) citation graph snowballing (`--snowball-from`); deduplicates across 4 tiers (DOI, base `arxiv_id`, `openreview_id`, and `>=0.92` normalized title similarity) while automatically upgrading unfinalized `preprint` rows in place when peer-reviewed versions arrive; auto-excludes retracted/withdrawn works in Pass B; and enriches `bibliometrics.csv` (`--enrich-bibliometrics`) with live OpenAlex/Crossref citation counts plus precision-filtered main-track CCF conference tiers (`CCF-A` / `CCF-B` / `CCF-C`).
+- **One-command lossless `v2.x` → `v3.0` migrator (`scripts/migrate_v2_to_v3.py`)**: Backfills `screening.csv` from `v2` `evidence_table.csv`, extracts `arxiv_id` and `openreview_id`, slims `evidence_table.csv` to 21 analytical columns, upgrades `search_log.csv` / `comparison_matrix.csv` / `bibliometrics.csv`, removes obsolete `claim_confidence.csv`, normalizes legacy enums (`higher` → `high`, `partial_dependency=moderate` → `medium`), injects `schema_version: "3.0"` and `ai_assistance_disclosure`, and re-syncs derived artifacts.
+- **Cochrane-RAISE / PRISMA-trAIce AI transparency disclosure & hardened `--strict` lint gate**: `init_review_project.py` (`--ai-model`) seeds `ai_assistance_disclosure` in `metadata.json` (`human_verification_status: "pending"` by default) and Section `2.1` in `review_draft.md`; deterministic scripts auto-register in `verification_tools_run`; `review_lint.py` guards against domain-keyword spoofing and stub `model_or_agent` values, cross-checks unresolved `citation_verification_report.json` hard failures on kept records, warns on GRADE certainty inversions (`low`/`unclear` quality claiming `high` confidence) and backtick-wrapped prose citations, and under `--strict` upgrades missing disclosures and post-sync `reference_map` / `metadata` drift to `error`.
+- **First-class `arxiv_id`, `openreview_id`, and `search_method` support**: Added `arxiv_id` and `openreview_id` across `screening.csv`, `reference_map.csv`, `sync_derived.py` (`eprint` / `archivePrefix = {arXiv}` round-trip), `verify_citations.py` (including Crossref bibliographic title fallback on OpenAlex `429` plus OpenReview Notes API v2 fallback), and `review_lint.py` (format + anti-double-counting checks); added `search_method` to `search_log.csv`.
+- **Scholarly MCP routing guide (`references/mcp-integration.md`) & benchmark suite (`evals/evals.json`)**: Added a 30-case bilingual trigger routing benchmark plus 4 end-to-end execution contract evaluations and an operational guide for bridging `openalex`, `semantic-scholar`, `crossref`, and `zotero` MCP servers with the built-in CLI tools.
+
+### Changed
+- **Official package rename**: Renamed skill identifier from `lit-review-v2` to **`evidence-lit-review`** (`$evidence-lit-review`, `display_name: "Evidence Lit Review"`).
+- **Normalized 10-table `v3.0` schema (`scripts/schema.py`)**: Established `screening.csv` as the single source of bibliographic truth, reducing `evidence_table.csv` from 28 to 21 pure analytical columns (eliminating per-paper duplicate bibliographic copying and cross-table drift), dropping `study_id` from `bibliometrics.csv`, generalizing `comparison_matrix.csv` (`split_or_design`, `protocol_or_regime`), and auto-initializing `bibliometrics.csv` baseline rows + CCF tiers during `sync_derived.py`.
+
+### Removed
+- **Breaking schema cleanup**: Removed redundant derived table `claim_confidence.csv`, removed the 7 duplicate bibliographic columns from `evidence_table.csv`, and removed `v2` legacy enum aliases (`higher`, and `moderate` in `partial_dependency`). Use `scripts/migrate_v2_to_v3.py` to upgrade `v2.x` review directories.
 
 ## [2.2.0] - 2026-12-21
 

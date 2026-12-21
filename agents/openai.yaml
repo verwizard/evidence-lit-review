@@ -1,4 +1,4 @@
 interface:
-  display_name: "Lit Review v2"
+  display_name: "Evidence Lit Review"
   short_description: "Evidence-traceable targeted literature reviews"
-  default_prompt: "Use $lit-review-v2 to build a traceable targeted literature review, asking me for any missing topic, date range, screening, or output requirements first, then syncing derived tables and passing review lint before delivery."
+  default_prompt: "Use $evidence-lit-review to build a traceable targeted literature review, asking me for any missing topic, date range, screening, or output requirements first, then running multi-source search/snowballing, syncing derived tables, verifying citations, and passing review lint before delivery."

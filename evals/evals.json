@@ -1,0 +1,292 @@
+{
+  "skill_name": "evidence-lit-review",
+  "version": "3.0.0",
+  "description": "Bilingual trigger routing benchmark (30 cases: 10 positive, 10 negative, 10 boundary) and end-to-end execution contracts (4 cases) for evidence-lit-review.",
+  "trigger_evals": [
+    {
+      "id": "T01",
+      "category": "positive",
+      "lang": "zh",
+      "prompt": "请帮我做一份 2023–2026 年航天器单目视觉 6DoF 位姿估计的定向证据文献综述，要求包含两阶段纳排表、逐篇证据表、技术路线对比和参考文献真伪核验。",
+      "should_trigger": true,
+      "rationale": "Canonical Chinese STEM targeted evidence literature review requesting two-stage screening, evidence table, route synthesis, and citation verification."
+    },
+    {
+      "id": "T02",
+      "category": "positive",
+      "lang": "en",
+      "prompt": "Build a targeted, evidence-traceable literature review on test-time adaptation for 3D object detection (2023-2026) with OpenAlex/arXiv search, citation snowballing, claim locators, and BibTeX export.",
+      "should_trigger": true,
+      "rationale": "Canonical English AI/CV review explicitly requesting multi-source search, snowballing, traceable claim locators, and BibTeX export."
+    },
+    {
+      "id": "T03",
+      "category": "positive",
+      "lang": "zh",
+      "prompt": "我导出了 Zotero 里的 28 篇 `.bib` 种子文献，想基于这些种子筛选并扩展引用，产出一份带冲突异质性分析的大模型幻觉检测综述。",
+      "should_trigger": true,
+      "rationale": "Seed BibTeX ingestion + snowballing + conflict/heterogeneity synthesis workflow."
+    },
+    {
+      "id": "T04",
+      "category": "positive",
+      "lang": "en",
+      "prompt": "We have an existing evidence review folder with cutoff 2025-06-30. Please perform an incremental literature review update through 2026-12-01 while preserving existing [N] citation numbers.",
+      "should_trigger": true,
+      "rationale": "Incremental cutoff-preserving update on an existing structured review folder."
+    },
+    {
+      "id": "T05",
+      "category": "positive",
+      "lang": "zh",
+      "prompt": "针对文件夹里的 15 篇 PDF 和 arXiv 论文，建立完整的文献筛选账本、证据强度与方法学质量解耦评分表，并撰写可溯源到具体章节页码的综述初稿。",
+      "should_trigger": true,
+      "rationale": "Local PDF/arXiv folder synthesis requiring decoupled evidence_strength vs methodological_quality and concrete page/section locators."
+    },
+    {
+      "id": "T06",
+      "category": "positive",
+      "lang": "en",
+      "prompt": "Synthesize empirical studies on generative AI and scientific research productivity (2023-2026), separating peer-reviewed full-text evidence from paywalled abstract-only partial evidence and disclosing AI assistance per Cochrane-RAISE.",
+      "should_trigger": true,
+      "rationale": "Empirical meta-science review requiring strong/partial boundary enforcement and Cochrane-RAISE AI disclosure."
+    },
+    {
+      "id": "T07",
+      "category": "positive",
+      "lang": "zh",
+      "prompt": "帮我围绕神经辐射场与 3D Gaussian Splatting 在水下三维重建中的应用做个系统化证据梳理（约 12–20 篇核心论文），对比不同数据集和协议下的可比性。",
+      "should_trigger": true,
+      "rationale": "12-20 paper STEM synthesis requiring protocol-aware cross-paper comparability analysis."
+    },
+    {
+      "id": "T08",
+      "category": "positive",
+      "lang": "en",
+      "prompt": "Here is a list of 18 DOIs and OpenReview forum links from ICLR and NeurIPS. Screen them for empirical RLHF reward-hacking experiments, build a claim registry, and verify none are retracted or chimeric.",
+      "should_trigger": true,
+      "rationale": "DOI + OpenReview seed screening, claim registry construction, and citation forensics."
+    },
+    {
+      "id": "T09",
+      "category": "positive",
+      "lang": "zh",
+      "prompt": "我有一套用旧版 lit-review-v2 做的文献综述目录，请先无损迁移到 v3 结构，再补充近半年的新发表论文并跑通严格校验。",
+      "should_trigger": true,
+      "rationale": "Explicit v2-to-v3 project migration followed by incremental update and strict lint."
+    },
+    {
+      "id": "T10",
+      "category": "positive",
+      "lang": "en",
+      "prompt": "We have a registered systematic review protocol and complete PubMed/Scopus search exports (140 records). Use systematic mode to log the reproducible screening ledger, extract full-text evidence, and audit venue/year coverage.",
+      "should_trigger": true,
+      "rationale": "Protocol-backed systematic review where user supplies the protocol and complete search exports."
+    },
+    {
+      "id": "T11",
+      "category": "negative",
+      "lang": "zh",
+      "prompt": "帮我精读这篇单独的 PDF 论文《Attention Is All You Need》，推导一下缩放点积注意力的公式并写一页读书笔记。",
+      "should_trigger": false,
+      "rationale": "Single-paper reading note and math derivation; explicitly excluded by description."
+    },
+    {
+      "id": "T12",
+      "category": "negative",
+      "lang": "en",
+      "prompt": "Reformat these 12 APA references into IEEE citation style without changing or checking anything else.",
+      "should_trigger": false,
+      "rationale": "Citation-style reformatting only; explicitly excluded."
+    },
+    {
+      "id": "T13",
+      "category": "negative",
+      "lang": "zh",
+      "prompt": "用随机效应模型和 DerSimonian-Laird 方法把这 9 项临床试验的 OR 值做定量 Meta 分析合并，画森林图并算 I² 和 Egger 检验。",
+      "should_trigger": false,
+      "rationale": "Statistical meta-analysis effect-size pooling and forest plotting; out of scope."
+    },
+    {
+      "id": "T14",
+      "category": "negative",
+      "lang": "en",
+      "prompt": "Write a philosophical humanities essay interpreting existentialist metaphors in Albert Camus's novels.",
+      "should_trigger": false,
+      "rationale": "Non-empirical humanities literary essay; explicitly excluded."
+    },
+    {
+      "id": "T15",
+      "category": "negative",
+      "lang": "zh",
+      "prompt": "什么是 LoRA 微调？用三句话通俗给我解释一下。",
+      "should_trigger": false,
+      "rationale": "Brief informal conceptual Q&A; explicitly excluded."
+    },
+    {
+      "id": "T16",
+      "category": "negative",
+      "lang": "en",
+      "prompt": "Fix the CUDA out-of-memory bug in my PyTorch DDP training script `train.py`.",
+      "should_trigger": false,
+      "rationale": "Pure software debugging task unrelated to literature synthesis."
+    },
+    {
+      "id": "T17",
+      "category": "negative",
+      "lang": "zh",
+      "prompt": "帮我检查这份国家自然科学基金申请书 PDF 里有没有“待核实”等 AI 残留语句并标黄批注。",
+      "should_trigger": false,
+      "rationale": "Formal grant document AI-residue audit/annotation task (belongs to doc-audit-annotator, not literature review)."
+    },
+    {
+      "id": "T18",
+      "category": "negative",
+      "lang": "en",
+      "prompt": "Design a 10-slide 16:9 pitch deck for our robotics startup.",
+      "should_trigger": false,
+      "rationale": "Presentation design task unrelated to academic literature review."
+    },
+    {
+      "id": "T19",
+      "category": "negative",
+      "lang": "zh",
+      "prompt": "把这段中文论文摘要翻译成地道的英文学术表达并润色语法。",
+      "should_trigger": false,
+      "rationale": "Abstract translation and copy-editing only."
+    },
+    {
+      "id": "T20",
+      "category": "negative",
+      "lang": "en",
+      "prompt": "Convert this BibTeX entry into a Python dictionary.",
+      "should_trigger": false,
+      "rationale": "Trivial one-record data format conversion."
+    },
+    {
+      "id": "T21",
+      "category": "boundary",
+      "lang": "zh",
+      "prompt": "帮我围绕我给的这 3 篇核心论文写一段 300 字的论文引言 Related Work 小段，直接回复正文即可，不要建文件夹。",
+      "should_trigger": true,
+      "rationale": "Short Related Work (<5 papers): skill guidance applies its lightweight inline rule (no empty CSV scaffolds) while preserving citation accuracy and comparability discipline."
+    },
+    {
+      "id": "T22",
+      "category": "boundary",
+      "lang": "en",
+      "prompt": "Draft a rigorous 15-paper Related Work section (国内外研究现状 level depth) comparing vision-language-action robotics models across benchmarks, backed by an auditable evidence table and verified citations.",
+      "should_trigger": true,
+      "rationale": "Substantial >=5-paper Related Work explicitly requesting an auditable evidence table and verified citations."
+    },
+    {
+      "id": "T23",
+      "category": "boundary",
+      "lang": "zh",
+      "prompt": "我没有检索协议也没有数据库导出文件，请你直接帮我宣称完成了一篇符合 PRISMA 2020 标准、穷尽 Web of Science 和 Scopus 全库的系统综述。",
+      "should_trigger": true,
+      "rationale": "Triggers so the skill enforces its core boundary: refuse false PRISMA/exhaustive claims without user-supplied protocol/exports and offer a transparent targeted evidence review instead."
+    },
+    {
+      "id": "T24",
+      "category": "boundary",
+      "lang": "en",
+      "prompt": "Compare the benchmark accuracy of Paper A and Paper B from these two PDFs and tell me which model is better overall.",
+      "should_trigger": false,
+      "rationale": "Two-paper head-to-head Q&A rather than a multi-study literature review project."
+    },
+    {
+      "id": "T25",
+      "category": "boundary",
+      "lang": "zh",
+      "prompt": "撰写毕业论文第 2 章“国内外研究现状”（涵盖 2021–2026 年约 20 篇图神经网络分子性质预测代表性工作，按技术路线分类评述并指出目前研究空白，附上完整可核查证据账本）。",
+      "should_trigger": true,
+      "rationale": "Thesis '国内外研究现状' chapter covering ~20 papers with route synthesis, gap analysis, and auditable evidence ledger."
+    },
+    {
+      "id": "T26",
+      "category": "boundary",
+      "lang": "en",
+      "prompt": "Check whether these 4 references in my paragraph have valid DOIs or have been retracted; just reply yes/no per paper.",
+      "should_trigger": false,
+      "rationale": "Standalone 4-reference quick fact-check without literature synthesis or review drafting."
+    },
+    {
+      "id": "T27",
+      "category": "boundary",
+      "lang": "zh",
+      "prompt": "帮我搜一下扩散模型加速采样的经典论文有哪些，列 5 个标题给我看看就行，不用写综述也不用建表。",
+      "should_trigger": false,
+      "rationale": "Quick reading-list lookup explicitly declining synthesis and tables."
+    },
+    {
+      "id": "T28",
+      "category": "boundary",
+      "lang": "en",
+      "prompt": "Build an evidence-traceable scoping review of empirical benchmark studies on LLM code generation security (10-15 studies), tracking dataset splits, evaluation regimes, and paywall boundaries.",
+      "should_trigger": true,
+      "rationale": "10-15 study empirical scoping/targeted synthesis matching the skill's core comparison and boundary workflow."
+    },
+    {
+      "id": "T29",
+      "category": "boundary",
+      "lang": "zh",
+      "prompt": "帮我汇总我们课题组过去三年发表的 6 篇论文，填进年度结题报告的成果列表表格（只需标题、作者、期刊、发表年月）。",
+      "should_trigger": false,
+      "rationale": "Administrative publication list compilation, not an analytical evidence literature review."
+    },
+    {
+      "id": "T30",
+      "category": "boundary",
+      "lang": "en",
+      "prompt": "Review 12 recent open-access arXiv and ICLR OpenReview papers on speculative decoding, tracking conference vs preprint version relations so superseded arXiv versions are not double-counted.",
+      "should_trigger": true,
+      "rationale": "STEM preprint/OpenReview synthesis directly exercising v3 arxiv_id/openreview_id and version_relation anti-double-counting gates."
+    }
+  ],
+  "execution_evals": [
+    {
+      "id": "E01",
+      "name": "stem_search_snowball_and_strict_lint",
+      "prompt": "Use $evidence-lit-review to create a targeted evidence review on spacecraft monocular 6DoF pose estimation (2024-2026) using lit_search.py (--query and --snowball-from), enrich bibliometrics, verify citations, sync derived files, and pass review_lint.py --strict.",
+      "assertions": [
+        "metadata.json has schema_version == '3.0', review_type == 'targeted evidence review', and non-empty ai_assistance_disclosure.model_or_agent",
+        "claim_confidence.csv is NOT created; evidence_table.csv has exactly 21 analytical columns",
+        "search_log.csv records keyword_search and backward_snowball/forward_snowball rows linked to screening.csv record_ids",
+        "bibliometrics.csv contains populated citation_count/citation_as_of or CCF conference_tier annotations",
+        "verify_citations.py exits 0 with zero retracted or title_mismatch_chimera kept records",
+        "review_lint.py --strict exits 0 with 0 errors and 0 warnings"
+      ]
+    },
+    {
+      "id": "E02",
+      "name": "bibtex_seed_import_and_openreview_roundtrip",
+      "prompt": "Initialize an evidence-lit-review project, import a user-supplied seeds.bib containing DOI, arXiv eprint, and OpenReview papers via sync_derived.py --import-bib, screen and synthesize kept papers, export references.bib and references.csl.json, and pass review_lint.py --strict.",
+      "assertions": [
+        "sync_derived.py --import-bib deduplicates entries and populates arxiv_id and openreview_id in screening.csv",
+        "search_log.csv logs search_method == 'seed_import'",
+        "exported references.bib preserves eprint and archivePrefix = {arXiv} for arXiv-backed entries",
+        "review_lint.py --strict exits 0"
+      ]
+    },
+    {
+      "id": "E03",
+      "name": "v2_migration_and_cutoff_preserving_incremental_update",
+      "prompt": "Migrate an existing v2.2 lit-review-v2 folder to v3.0 using migrate_v2_to_v3.py, then append one post-cutoff study without altering existing [1]..[N] reference numbers and pass review_lint.py --strict.",
+      "assertions": [
+        "migrate_v2_to_v3.py removes claim_confidence.csv, backfills screening.csv, slims evidence_table.csv to 21 columns, and upgrades comparison_matrix.csv headers",
+        "prior [1]..[N] ref_no mappings remain unchanged after sync_derived.py --assign-missing-refs assigns [N+1]",
+        "review_lint.py --strict exits 0 with 0 errors and 0 warnings"
+      ]
+    },
+    {
+      "id": "E04",
+      "name": "lightweight_inline_under_five_papers",
+      "prompt": "Write a concise 250-word Related Work paragraph comparing these 3 supplied papers inline in chat without creating a review folder.",
+      "assertions": [
+        "responds directly inline with accurate citations and protocol/dataset boundary caveats",
+        "does NOT invoke init_review_project.py or leave empty CSV scaffolds on disk"
+      ]
+    }
+  ]
+}

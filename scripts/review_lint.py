@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check structural, relational, and semantic consistency in a lit-review-v2 project."""
+"""Check structural, relational, semantic, and AI-disclosure consistency in an evidence-lit-review project."""
 
 from __future__ import annotations
 
@@ -14,9 +14,27 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 try:
-    from schema import CSV_SCHEMAS, ENUM_SCHEMAS, OPTIONAL_FILES, REQUIRED_FILES
+    from schema import (
+        ARXIV_ID_RE,
+        CSV_SCHEMAS,
+        ENUM_SCHEMAS,
+        HUMAN_VERIFICATION_STATUSES,
+        OPENREVIEW_ID_RE,
+        OPTIONAL_FILES,
+        REQUIRED_FILES,
+        record_verification_tool,
+    )
 except ImportError:  # pragma: no cover - supports python -m scripts.review_lint
-    from .schema import CSV_SCHEMAS, ENUM_SCHEMAS, OPTIONAL_FILES, REQUIRED_FILES
+    from .schema import (
+        ARXIV_ID_RE,
+        CSV_SCHEMAS,
+        ENUM_SCHEMAS,
+        HUMAN_VERIFICATION_STATUSES,
+        OPENREVIEW_ID_RE,
+        OPTIONAL_FILES,
+        REQUIRED_FILES,
+        record_verification_tool,
+    )
 
 FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
@@ -62,7 +80,19 @@ ABBREV_DOT_RE = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_SPLIT_RE = re.compile(r"[。！？!?\n]+|\.(?=\s+|$)")
-SYS_CLAIM_RE = re.compile(r"\bprisma\b|\bsystematic\s+review\b|系统综述|系统性综述|数据库穷尽", re.IGNORECASE)
+SYS_CLAIM_RE = re.compile(r"\bprisma(?!-traice\b)\b|\bsystematic\s+review\b|系统综述|系统性综述|数据库穷尽", re.IGNORECASE)
+AI_DISCLOSURE_HEADING_RE = re.compile(
+    r"AI\s*辅助|人工复核|AI\s*使用声明|AI\s+Assistance|Human\s+Verification|Transparency\s+Disclosure|AI\s+Disclosure",
+    re.IGNORECASE,
+)
+AI_DISCLOSURE_BODY_RE = re.compile(
+    r"Cochrane-RAISE|PRISMA-trAIce|human_verification_status"
+    r"|人工复核|人类研究者.{0,12}(?:负责|复核|核验|审定)"
+    r"|human\s+verif(?:ication|ied)|human\s+researchers?\s+(?:retain|remain)"
+    r"|(?:本综述|本研究|本文).{0,24}(?:AI|大模型|智能体|LLM).{0,10}(?:辅助|协助|参与)"
+    r"|(?:this|our)\s+(?:targeted\s+)?(?:evidence\s+|literature\s+)?review\s+(?:used|employed|was\s+assisted\s+by)",
+    re.IGNORECASE,
+)
 NEGATION_RE = re.compile(
     r"\b(?:not|non-|never|neither|no|without|avoid|do\s+not|cannot|can't|rather\s+than|instead\s+of"
     r"|unlike|differ\w*|distinct|contrast\w*|contrary|short\s+of|lack\w*|absent|exclud\w*|disclaim\w*)\b"
@@ -117,6 +147,13 @@ def draft_mentions_section(token: str, headings: list[str]) -> bool:
         if sec_num_re.search(heading) or tok_lower in heading.lower():
             return True
     return False
+
+
+def has_ai_disclosure_in_draft(prose_body: str, draft_headings: list[str]) -> bool:
+    """Require either a dedicated disclosure heading or an explicit Cochrane-RAISE/PRISMA-trAIce disclosure sentence."""
+    if any(AI_DISCLOSURE_HEADING_RE.search(h) for h in draft_headings):
+        return True
+    return bool(AI_DISCLOSURE_BODY_RE.search(strip_code(prose_body)))
 
 
 def has_unnegated_systematic_claim(prose_body: str) -> str | None:
@@ -317,10 +354,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project_dir")
     parser.add_argument("--output", help="Report path; defaults to review_lint_report.json in the project")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Upgrade missing or incomplete Cochrane-RAISE / PRISMA-trAIce AI transparency disclosures to errors",
+    )
     args = parser.parse_args(argv)
 
     project = Path(args.project_dir).expanduser().resolve()
     issues: list[dict] = []
+    if (project / "claim_confidence.csv").exists():
+        issues.append(
+            {
+                "severity": "warning",
+                "file": "claim_confidence.csv",
+                "message": "obsolete v2 file 'claim_confidence.csv' present; run scripts/migrate_v2_to_v3.py to upgrade to v3.0",
+            }
+        )
     rows: dict[str, list[dict]] = {}
     for filename, fields in CSV_SCHEMAS.items():
         if filename in OPTIONAL_FILES and not (project / filename).exists():
@@ -335,7 +385,6 @@ def main(argv: list[str] | None = None) -> int:
     evidence = rows["evidence_table.csv"]
     reference_map = rows["reference_map.csv"]
     claims = rows["claim_registry.csv"]
-    claim_conf = rows["claim_confidence.csv"]
     search_log = rows["search_log.csv"]
     comparisons = rows["comparison_matrix.csv"]
     conflicts = rows["conflict_matrix.csv"]
@@ -350,7 +399,6 @@ def main(argv: list[str] | None = None) -> int:
     unique_check(reference_map, "ref_no", "reference_map.csv", issues)
     unique_check(reference_map, "record_id", "reference_map.csv", issues)
     unique_check(claims, "claim_id", "claim_registry.csv", issues)
-    unique_check(claim_conf, "claim_id", "claim_confidence.csv", issues)
     unique_check(search_log, "search_id", "search_log.csv", issues)
     unique_check(comparisons, "comparison_id", "comparison_matrix.csv", issues)
     unique_check(conflicts, "conflict_id", "conflict_matrix.csv", issues)
@@ -381,7 +429,6 @@ def main(argv: list[str] | None = None) -> int:
         "evidence_table.csv": "record_id",
         "reference_map.csv": "record_id",
         "claim_registry.csv": "claim_id",
-        "claim_confidence.csv": "claim_id",
         "search_log.csv": "search_id",
         "comparison_matrix.csv": "comparison_id",
         "conflict_matrix.csv": "conflict_id",
@@ -392,9 +439,11 @@ def main(argv: list[str] | None = None) -> int:
         if rows.get(filename):
             validate_enums(rows[filename], filename, id_col, issues)
 
-    # 3. Screening consistency, DOI syntax, duplicate/version gates, and author placeholder checks
+    # 3. Screening consistency, DOI/arXiv/OpenReview syntax, duplicate/version gates, and author placeholder checks
     kept_study_ids: dict[str, list[str]] = {}
     kept_dois: dict[str, list[str]] = {}
+    kept_arxiv_ids: dict[str, list[str]] = {}
+    kept_openreview_ids: dict[str, list[str]] = {}
     for idx, row in enumerate(screening, start=1):
         rec_id = cell(row, "record_id") or f"row {idx}"
         decision = cell(row, "final_decision")
@@ -430,6 +479,13 @@ def main(argv: list[str] | None = None) -> int:
             norm_doi = normalize_doi(cell(row, "doi"))
             if norm_doi:
                 kept_dois.setdefault(norm_doi, []).append(rec_id)
+            raw_ax = cell(row, "arxiv_id")
+            if raw_ax:
+                base_ax = re.sub(r"v\d+$", "", raw_ax, flags=re.IGNORECASE).lower()
+                kept_arxiv_ids.setdefault(base_ax, []).append(rec_id)
+            raw_or = cell(row, "openreview_id")
+            if raw_or:
+                kept_openreview_ids.setdefault(raw_or, []).append(rec_id)
         elif decision == "exclude":
             if pass_a == "exclude" and pass_b == "exclude":
                 issues.append(
@@ -473,6 +529,26 @@ def main(argv: list[str] | None = None) -> int:
         if doi and not DOI_RE.match(doi):
             issues.append({"severity": "error", "file": "screening.csv", "message": f"{rec_id} has malformed DOI: {doi}"})
 
+        arxiv_id = cell(row, "arxiv_id")
+        if arxiv_id and not ARXIV_ID_RE.match(arxiv_id):
+            issues.append(
+                {
+                    "severity": "error",
+                    "file": "screening.csv",
+                    "message": f"{rec_id} has malformed arxiv_id: {arxiv_id} (expected bare ID like '2409.13740')",
+                }
+            )
+
+        openreview_id = cell(row, "openreview_id")
+        if openreview_id and not OPENREVIEW_ID_RE.match(openreview_id):
+            issues.append(
+                {
+                    "severity": "error",
+                    "file": "screening.csv",
+                    "message": f"{rec_id} has malformed openreview_id: {openreview_id}",
+                }
+            )
+
     dup_kept_studies = {sid: recs for sid, recs in kept_study_ids.items() if len(recs) > 1}
     if dup_kept_studies:
         issues.append(
@@ -489,6 +565,24 @@ def main(argv: list[str] | None = None) -> int:
                 "severity": "error",
                 "file": "screening.csv",
                 "message": f"duplicate DOI among kept records (double counting): {dup_kept_dois}",
+            }
+        )
+    dup_kept_arxiv = {a: recs for a, recs in kept_arxiv_ids.items() if len(recs) > 1}
+    if dup_kept_arxiv:
+        issues.append(
+            {
+                "severity": "error",
+                "file": "screening.csv",
+                "message": f"duplicate arxiv_id among kept records (double counting): {dup_kept_arxiv}",
+            }
+        )
+    dup_kept_or = {o: recs for o, recs in kept_openreview_ids.items() if len(recs) > 1}
+    if dup_kept_or:
+        issues.append(
+            {
+                "severity": "error",
+                "file": "screening.csv",
+                "message": f"duplicate openreview_id among kept records (double counting): {dup_kept_or}",
             }
         )
 
@@ -553,6 +647,7 @@ def main(argv: list[str] | None = None) -> int:
     pairwise_cloned_rows: list[str] = []
     stub_cell_rows: list[str] = []
     strength_by_ref: dict[int, str] = {}
+    quality_by_ref: dict[int, str] = {}
     for idx, row in enumerate(evidence, start=1):
         rec_id = cell(row, "record_id") or f"row {idx}"
         ev_ref_no = cell(row, "ref_no")
@@ -568,8 +663,12 @@ def main(argv: list[str] | None = None) -> int:
             ref_match = re.fullmatch(r"\[(\d+)\]", ev_ref_no)
             if not ref_match:
                 issues.append({"severity": "error", "file": "evidence_table.csv", "message": f"{rec_id} has invalid ref_no: {ev_ref_no}"})
-            elif cell(row, "evidence_strength"):
-                strength_by_ref[int(ref_match.group(1))] = cell(row, "evidence_strength")
+            else:
+                ref_num = int(ref_match.group(1))
+                if cell(row, "evidence_strength"):
+                    strength_by_ref[ref_num] = cell(row, "evidence_strength")
+                if cell(row, "methodological_quality"):
+                    quality_by_ref[ref_num] = cell(row, "methodological_quality")
 
         strength = cell(row, "evidence_strength")
         locator = cell(row, "evidence_locator")
@@ -633,62 +732,6 @@ def main(argv: list[str] | None = None) -> int:
 
         if not locator:
             issues.append({"severity": "warning", "file": "evidence_table.csv", "message": f"{rec_id} has no evidence_locator"})
-
-        ev_authors = cell(row, "authors")
-        if ev_authors and PLACEHOLDER_AUTHOR_RE.search(ev_authors):
-            issues.append(
-                {
-                    "severity": "error",
-                    "file": "evidence_table.csv",
-                    "message": f"{rec_id} uses placeholder authors ('{ev_authors}'); record verified author names",
-                }
-            )
-
-        doi = cell(row, "doi")
-        if doi and not DOI_RE.match(doi):
-            issues.append({"severity": "error", "file": "evidence_table.csv", "message": f"{rec_id} has malformed DOI: {doi}"})
-
-        # Cross-table bibliographic consistency with screening.csv
-        if sc_row:
-            for strict_col in ("study_id", "year"):
-                sc_val, ev_val = cell(sc_row, strict_col), cell(row, strict_col)
-                if sc_val and ev_val and sc_val != ev_val:
-                    issues.append(
-                        {
-                            "severity": "error",
-                            "file": "evidence_table.csv",
-                            "message": f"{rec_id} {strict_col} differs from screening.csv (screening='{sc_val}', evidence='{ev_val}')",
-                        }
-                    )
-            sc_doi, ev_doi = normalize_doi(cell(sc_row, "doi")), normalize_doi(doi)
-            if sc_doi and ev_doi and sc_doi != ev_doi:
-                issues.append(
-                    {
-                        "severity": "error",
-                        "file": "evidence_table.csv",
-                        "message": f"{rec_id} doi differs from screening.csv (screening='{cell(sc_row, 'doi')}', evidence='{doi}')",
-                    }
-                )
-            sc_title, ev_title = cell(sc_row, "title"), cell(row, "title")
-            if sc_title and ev_title and sc_title != ev_title:
-                title_sim = SequenceMatcher(None, sc_title.lower(), ev_title.lower()).ratio()
-                issues.append(
-                    {
-                        "severity": "error" if title_sim < 0.85 else "warning",
-                        "file": "evidence_table.csv",
-                        "message": f"{rec_id} title differs from screening.csv (similarity={title_sim:.2f})",
-                    }
-                )
-            for soft_col in ("authors", "venue"):
-                sc_val, ev_val = cell(sc_row, soft_col), cell(row, soft_col)
-                if sc_val and ev_val and sc_val != ev_val:
-                    issues.append(
-                        {
-                            "severity": "warning",
-                            "file": "evidence_table.csv",
-                            "message": f"{rec_id} {soft_col} differs from screening.csv",
-                        }
-                    )
 
         m_txt, kf_txt, cc_txt = cell(row, "method"), cell(row, "key_findings"), cell(row, "citable_claim")
         if m_txt and m_txt == kf_txt == cc_txt:
@@ -811,6 +854,7 @@ def main(argv: list[str] | None = None) -> int:
             issues.append({"severity": "error", "file": "reference_map.csv", "message": f"{rm_label} is missing ref_no"})
     max_ref = max(ref_numbers) if ref_numbers else 0
 
+    sync_sev = "error" if args.strict else "warning"
     map_row_by_record = {cell(row, "record_id"): row for row in reference_map if cell(row, "record_id")}
     for row in evidence:
         record_id = cell(row, "record_id")
@@ -821,16 +865,28 @@ def main(argv: list[str] | None = None) -> int:
         mapped_ref = cell(map_row, "ref_no")
         if mapped_ref != cell(row, "ref_no"):
             issues.append({"severity": "error", "file": "reference_map.csv", "message": f"{record_id} ref_no mismatch: evidence={cell(row, 'ref_no')}, map={mapped_ref}"})
-        for shared_col in ("title", "year", "doi", "evidence_strength", "methodological_quality"):
-            ev_val, mp_val = cell(row, shared_col), cell(map_row, shared_col)
+        for shared_ev_col in ("cite_key", "evidence_strength", "methodological_quality"):
+            ev_val, mp_val = cell(row, shared_ev_col), cell(map_row, shared_ev_col)
             if ev_val and mp_val and ev_val != mp_val:
                 issues.append(
                     {
-                        "severity": "warning",
+                        "severity": sync_sev,
                         "file": "reference_map.csv",
-                        "message": f"{record_id} {shared_col} differs from evidence_table.csv (run scripts/sync_derived.py)",
+                        "message": f"{record_id} {shared_ev_col} differs from evidence_table.csv (run scripts/sync_derived.py)",
                     }
                 )
+        sc_row = screening_by_id.get(record_id)
+        if sc_row:
+            for shared_sc_col in ("study_id", "title", "authors", "year", "venue", "doi", "arxiv_id", "openreview_id", "source_url"):
+                sc_val, mp_val = cell(sc_row, shared_sc_col), cell(map_row, shared_sc_col)
+                if (sc_val or mp_val) and sc_val != mp_val:
+                    issues.append(
+                        {
+                            "severity": sync_sev,
+                            "file": "reference_map.csv",
+                            "message": f"{record_id} {shared_sc_col} differs from screening.csv (run scripts/sync_derived.py)",
+                        }
+                    )
 
     # Pre-read draft text so claim_registry section checks and empty-synthesis gates can inspect headings/prose
     draft_path = project / "review_draft.md"
@@ -849,7 +905,8 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, UnicodeError) as exc:
             draft_read_error = str(exc)
 
-    draft_has_content = bool(prose_cited or len(prose_body.splitlines()) > 12)
+    non_heading_lines = [ln for ln in prose_body.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    draft_has_content = bool(prose_cited or len(non_heading_lines) >= 2)
 
     # 7. Comparison, conflict, route matrices, and claim registry/confidence checks
     for row in comparisons:
@@ -970,12 +1027,29 @@ def main(argv: list[str] | None = None) -> int:
                         "message": f"{c_id} includes partial supporting studies but declares partial_dependency='none'",
                     }
                 )
-            if n_sup_partial == len(known_sup) and conf in {"high", "higher"}:
+            if n_sup_partial == len(known_sup) and conf == "high":
                 issues.append(
                     {
                         "severity": "warning",
                         "file": "claim_registry.csv",
                         "message": f"{c_id} is supported exclusively by partial studies but declares confidence='{conf}'",
+                    }
+                )
+            known_q = [quality_by_ref[r] for r in known_sup if r in quality_by_ref]
+            if (
+                known_q
+                and len(known_q) == len(known_sup)
+                and all(q in {"low", "unclear"} for q in known_q)
+                and conf == "high"
+            ):
+                issues.append(
+                    {
+                        "severity": "warning",
+                        "file": "claim_registry.csv",
+                        "message": (
+                            f"{c_id} is supported exclusively by low/unclear methodological_quality studies "
+                            f"({sorted(known_sup)}) but declares confidence='high' (GRADE downgrade expected)"
+                        ),
                     }
                 )
         draft_sec = cell(row, "draft_section")
@@ -1001,18 +1075,6 @@ def main(argv: list[str] | None = None) -> int:
                     "message": "all claim rows copy identical sensitivity_without_partial text; assess claim-specific sensitivity",
                 }
             )
-
-    expected_conf_fields = CSV_SCHEMAS["claim_confidence.csv"]
-    expected_conf = [{f: cell(r, f) for f in expected_conf_fields} for r in claims]
-    actual_conf = [{f: cell(r, f) for f in expected_conf_fields} for r in claim_conf]
-    if expected_conf != actual_conf:
-        issues.append(
-            {
-                "severity": "error",
-                "file": "claim_confidence.csv",
-                "message": "claim_confidence.csv is out of sync with claim_registry.csv (run scripts/sync_derived.py)",
-            }
-        )
 
     # 8. Coverage audit reconciliation
     actual_strong = sum(1 for row in evidence if cell(row, "evidence_strength") == "strong")
@@ -1212,7 +1274,7 @@ def main(argv: list[str] | None = None) -> int:
                 if isinstance(declared, int) and declared != actual:
                     issues.append(
                         {
-                            "severity": "warning",
+                            "severity": sync_sev,
                             "file": "metadata.json",
                             "message": f"{key}={declared} but current rows imply {actual} (run scripts/sync_derived.py)",
                         }
@@ -1315,11 +1377,17 @@ def main(argv: list[str] | None = None) -> int:
             if len(ref_numbers) >= 2 and draft_has_content:
                 uncited = sorted(ref_numbers - prose_cited)
                 if uncited:
+                    backtick_hint = ""
+                    if re.search(r"`\[\d+\]`", prose_body):
+                        backtick_hint = (
+                            " (hint: detected backtick-wrapped citations like `[1]` in prose; "
+                            "remove backticks so numeric citations parse as active references)"
+                        )
                     issues.append(
                         {
                             "severity": "warning",
                             "file": "review_draft.md",
-                            "message": f"kept refs never cited in review_draft.md prose: {uncited}",
+                            "message": f"kept refs never cited in review_draft.md prose: {uncited}{backtick_hint}",
                         }
                     )
                 elif len(ref_numbers) >= 5:
@@ -1368,6 +1436,120 @@ def main(argv: list[str] | None = None) -> int:
                             ),
                         }
                     )
+
+    # 12. Cochrane-RAISE / PRISMA-trAIce AI transparency disclosure checks
+    disc_sev = "error" if args.strict else "warning"
+    if len(keep_ids) >= 1:
+        if metadata_path.exists() and isinstance(metadata, dict) and metadata:
+            disc = metadata.get("ai_assistance_disclosure")
+            if not isinstance(disc, dict):
+                issues.append(
+                    {
+                        "severity": disc_sev,
+                        "file": "metadata.json",
+                        "message": "missing ai_assistance_disclosure object (Cochrane-RAISE / PRISMA-trAIce)",
+                    }
+                )
+            else:
+                model_val = str(disc.get("model_or_agent") or "").strip()
+                if not model_val or STUB_CELL_RE.fullmatch(model_val):
+                    issues.append(
+                        {
+                            "severity": disc_sev,
+                            "file": "metadata.json",
+                            "message": (
+                                f"ai_assistance_disclosure.model_or_agent is empty or stub ('{model_val}'); "
+                                "record the actual AI model or agent identifier"
+                            ),
+                        }
+                    )
+                hvs = str(disc.get("human_verification_status") or "").strip()
+                if hvs not in HUMAN_VERIFICATION_STATUSES:
+                    issues.append(
+                        {
+                            "severity": disc_sev,
+                            "file": "metadata.json",
+                            "message": (
+                                f"invalid ai_assistance_disclosure.human_verification_status='{hvs}' "
+                                f"(allowed: {sorted(HUMAN_VERIFICATION_STATUSES)})"
+                            ),
+                        }
+                    )
+                stages = disc.get("assisted_stages")
+                if not isinstance(stages, list) or not stages:
+                    issues.append(
+                        {
+                            "severity": disc_sev,
+                            "file": "metadata.json",
+                            "message": "ai_assistance_disclosure.assisted_stages must be a non-empty list",
+                        }
+                    )
+        if draft_path.exists() and draft_read_error is None and draft_has_content:
+            if not has_ai_disclosure_in_draft(prose_body, draft_headings):
+                issues.append(
+                    {
+                        "severity": disc_sev,
+                        "file": "review_draft.md",
+                        "message": (
+                            "review_draft.md prose lacks an AI assistance and human verification disclosure "
+                            "statement (Cochrane-RAISE / PRISMA-trAIce)"
+                        ),
+                    }
+                )
+
+    # 13. Citation verification report cross-gate (flag unresolved hard failures on kept records)
+    cit_rep_path = project / "citation_verification_report.json"
+    if cit_rep_path.is_file():
+        try:
+            cit_rep = json.loads(cit_rep_path.read_text(encoding="utf-8"))
+            if isinstance(cit_rep, dict):
+                cit_records = cit_rep.get("records")
+                if isinstance(cit_records, list) and cit_records:
+                    bad_kept = [
+                        f"{r.get('record_id')}:{r.get('status')}"
+                        for r in cit_records
+                        if isinstance(r, dict)
+                        and str(r.get("record_id") or "").strip() in keep_ids
+                        and str(r.get("status") or "").strip() in {"retracted", "title_mismatch_chimera", "not_found"}
+                    ]
+                    if bad_kept:
+                        issues.append(
+                            {
+                                "severity": "error",
+                                "file": "citation_verification_report.json",
+                                "message": (
+                                    f"citation verification report contains unresolved hard failures on kept records: {bad_kept}"
+                                ),
+                            }
+                        )
+                elif isinstance(cit_rep.get("summary"), dict):
+                    csum = cit_rep["summary"]
+                    hard_counts = {
+                        k: int(csum.get(k) or 0)
+                        for k in ("retracted", "title_mismatch_chimera", "not_found")
+                        if int(csum.get(k) or 0) > 0
+                    }
+                    if hard_counts:
+                        issues.append(
+                            {
+                                "severity": "error",
+                                "file": "citation_verification_report.json",
+                                "message": (
+                                    f"citation verification report reports unresolved hard failures: {hard_counts}"
+                                ),
+                            }
+                        )
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            issues.append(
+                {
+                    "severity": "warning",
+                    "file": "citation_verification_report.json",
+                    "message": f"cannot parse citation_verification_report.json: {exc}",
+                }
+            )
+
+    if metadata_path.exists() and isinstance(metadata, dict) and isinstance(metadata.get("ai_assistance_disclosure"), dict):
+        record_verification_tool(metadata_path, "review_lint.py")
 
     errors = sum(1 for issue in issues if issue["severity"] == "error")
     warnings = sum(1 for issue in issues if issue["severity"] == "warning")

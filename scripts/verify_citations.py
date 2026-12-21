@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Verify bibliographic records in a lit-review-v2 project against Crossref, OpenAlex, and arXiv."""
+"""Verify bibliographic records in an evidence-lit-review project against Crossref, OpenAlex, arXiv, and OpenReview."""
 
 from __future__ import annotations
 
 import argparse
 import csv
+import html
 import json
 import re
 import sys
@@ -17,9 +18,15 @@ from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
+try:
+    from schema import extract_arxiv_and_openreview, record_verification_tool
+except ImportError:  # pragma: no cover - supports python -m scripts.verify_citations
+    from .schema import extract_arxiv_and_openreview, record_verification_tool
+
 CROSSREF_WORKS_URL = "https://api.crossref.org/works/"
 OPENALEX_WORKS_URL = "https://api.openalex.org/works"
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
+OPENREVIEW_API2_URL = "https://api2.openreview.net/notes?id="
 ATOM_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
 
 ARXIV_DOI_RE = re.compile(r"^10\.48550/arxiv\.([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z\-]+/[0-9]{7}(?:v\d+)?)$", re.IGNORECASE)
@@ -46,7 +53,10 @@ def normalize_doi(doi: str) -> str:
     return cleaned.strip()
 
 
-def extract_arxiv_id(doi: str, url: str) -> str | None:
+def extract_arxiv_id(doi: str, url: str, explicit_arxiv: str = "") -> str | None:
+    cleaned_explicit = re.sub(r"^arxiv:", "", (explicit_arxiv or "").strip(), flags=re.IGNORECASE).strip()
+    if cleaned_explicit:
+        return cleaned_explicit
     norm_doi = normalize_doi(doi)
     m = ARXIV_DOI_RE.match(norm_doi)
     if m:
@@ -70,7 +80,7 @@ def first_author_surname(authors: str) -> str:
 def build_headers(mailto: str | None) -> dict[str, str]:
     contact = f" (mailto:{mailto})" if mailto else ""
     return {
-        "User-Agent": f"lit-review-v2-citation-verifier/2.2.0{contact}",
+        "User-Agent": f"evidence-lit-review-citation-verifier/3.0.0{contact}",
         "Accept": "application/json, application/atom+xml;q=0.9, */*;q=0.8",
     }
 
@@ -109,6 +119,41 @@ def http_get_text(
     return None, None, last_err
 
 
+def _parse_crossref_item(msg: dict, fallback_doi: str = "") -> dict | None:
+    if not isinstance(msg, dict):
+        return None
+    titles = msg.get("title") or []
+    matched_title = re.sub(r"\s+", " ", html.unescape(str(titles[0] if titles else ""))).strip()
+    date_parts = (
+        msg.get("published", {}).get("date-parts")
+        or msg.get("published-print", {}).get("date-parts")
+        or msg.get("published-online", {}).get("date-parts")
+        or msg.get("issued", {}).get("date-parts")
+        or [[None]]
+    )
+    matched_year = str(date_parts[0][0]) if date_parts and date_parts[0] and date_parts[0][0] else ""
+    authors_list = msg.get("author") or []
+    surnames = {normalize_text(a.get("family", "")) for a in authors_list if isinstance(a, dict) and a.get("family")}
+
+    retracted = False
+    for upd in msg.get("update-to") or []:
+        if isinstance(upd, dict) and "retract" in str(upd.get("type", "")).lower():
+            retracted = True
+    if "retracted" in matched_title.lower():
+        retracted = True
+
+    return {
+        "source": "Crossref",
+        "matched_title": matched_title,
+        "matched_year": matched_year,
+        "matched_doi": msg.get("DOI", fallback_doi),
+        "surnames": surnames,
+        "is_retracted": retracted,
+        "cited_by_count": msg.get("is-referenced-by-count"),
+        "oa_url": None,
+    }
+
+
 def lookup_crossref_doi(
     doi: str,
     *,
@@ -129,36 +174,34 @@ def lookup_crossref_doi(
     except json.JSONDecodeError as exc:
         return None, f"json_error: {exc}"
 
-    titles = msg.get("title") or []
-    matched_title = titles[0] if titles else ""
-    date_parts = (
-        msg.get("published", {}).get("date-parts")
-        or msg.get("published-print", {}).get("date-parts")
-        or msg.get("published-online", {}).get("date-parts")
-        or msg.get("issued", {}).get("date-parts")
-        or [[None]]
-    )
-    matched_year = str(date_parts[0][0]) if date_parts and date_parts[0] and date_parts[0][0] else ""
-    authors_list = msg.get("author") or []
-    surnames = {normalize_text(a.get("family", "")) for a in authors_list if isinstance(a, dict) and a.get("family")}
+    return _parse_crossref_item(msg, fallback_doi=doi), None
 
-    retracted = False
-    for upd in msg.get("update-to") or []:
-        if isinstance(upd, dict) and "retract" in str(upd.get("type", "")).lower():
-            retracted = True
-    if "retracted" in str(msg.get("title", "")).lower():
-        retracted = True
 
-    return {
-        "source": "Crossref",
-        "matched_title": matched_title,
-        "matched_year": matched_year,
-        "matched_doi": msg.get("DOI", doi),
-        "surnames": surnames,
-        "is_retracted": retracted,
-        "cited_by_count": msg.get("is-referenced-by-count"),
-        "oa_url": None,
-    }, None
+def lookup_crossref_title(
+    title: str,
+    *,
+    headers: dict[str, str],
+    mailto: str | None,
+    timeout: float,
+) -> tuple[dict | None, str | None]:
+    params: dict[str, str] = {"query.bibliographic": title, "rows": "3"}
+    if mailto:
+        params["mailto"] = mailto
+    url = f"{CROSSREF_WORKS_URL.rstrip('/')}?{urllib.parse.urlencode(params)}"
+    status, body, err = http_get_text(url, headers=headers, timeout=timeout)
+    if status == 404:
+        return None, "not_found"
+    if err or not body or status != 200:
+        return None, err or f"HTTP {status}"
+    try:
+        items = (json.loads(body).get("message") or {}).get("items") or []
+    except json.JSONDecodeError as exc:
+        return None, f"json_error: {exc}"
+    parsed_items = [p for raw in items if (p := _parse_crossref_item(raw)) and p.get("matched_title")]
+    if not parsed_items:
+        return None, "not_found"
+    best = max(parsed_items, key=lambda item: title_similarity(title, item["matched_title"]))
+    return best, None
 
 
 def lookup_openalex_batch_dois(
@@ -229,7 +272,7 @@ def lookup_openalex_title(
 def _parse_openalex_work(work: dict) -> dict | None:
     if not isinstance(work, dict):
         return None
-    matched_title = work.get("display_name") or work.get("title") or ""
+    matched_title = re.sub(r"\s+", " ", html.unescape(work.get("display_name") or work.get("title") or "")).strip()
     matched_year = str(work.get("publication_year") or "")
     matched_doi = normalize_doi(work.get("doi") or "")
     surnames: set[str] = set()
@@ -300,6 +343,56 @@ def lookup_arxiv_id(
     }, None
 
 
+def lookup_openreview_id(
+    openreview_id: str,
+    *,
+    headers: dict[str, str],
+    timeout: float,
+) -> tuple[dict | None, str | None]:
+    url = OPENREVIEW_API2_URL + urllib.parse.quote(openreview_id.strip(), safe="")
+    status, body, err = http_get_text(url, headers=headers, timeout=timeout)
+    if status == 404:
+        return None, "not_found"
+    if err or not body or status != 200:
+        return None, err or f"HTTP {status}"
+    try:
+        notes = json.loads(body).get("notes") or []
+    except json.JSONDecodeError as exc:
+        return None, f"json_error: {exc}"
+    if not notes or not isinstance(notes[0], dict):
+        return None, "not_found"
+    note = notes[0]
+    content = note.get("content") or {}
+
+    def _unwrap(val: object) -> object:
+        return val.get("value") if isinstance(val, dict) and "value" in val else val
+
+    matched_title = str(_unwrap(content.get("title")) or "").strip()
+    if not matched_title:
+        return None, "not_found"
+    raw_authors = _unwrap(content.get("authors")) or []
+    surnames: set[str] = set()
+    if isinstance(raw_authors, list):
+        for name in raw_authors:
+            parts = str(name).strip().split()
+            if parts:
+                surnames.add(normalize_text(parts[-1]))
+    venue_str = str(_unwrap(content.get("venue")) or "")
+    yr_match = re.search(r"\b(20\d{2})\b", venue_str)
+    matched_year = yr_match.group(1) if yr_match else ""
+    is_retracted = bool(WITHDRAWN_RE.search(venue_str))
+    return {
+        "source": "OpenReview",
+        "matched_title": matched_title,
+        "matched_year": matched_year,
+        "matched_doi": "",
+        "surnames": surnames,
+        "is_retracted": is_retracted,
+        "cited_by_count": None,
+        "oa_url": f"https://openreview.net/forum?id={openreview_id}",
+    }, None
+
+
 def evaluate_match(
     record: dict[str, str],
     match: dict,
@@ -358,15 +451,15 @@ def evaluate_match(
 
 def load_target_records(project: Path, *, include_excluded: bool) -> list[dict[str, str]]:
     screening_path = project / "screening.csv"
-    evidence_path = project / "evidence_table.csv"
+    ref_map_path = project / "reference_map.csv"
     records: list[dict[str, str]] = []
     if screening_path.exists():
         with screening_path.open("r", encoding="utf-8-sig", newline="") as handle:
             for row in csv.DictReader(handle):
                 if include_excluded or cell(row, "final_decision") == "keep":
                     records.append(row)
-    elif evidence_path.exists():
-        with evidence_path.open("r", encoding="utf-8-sig", newline="") as handle:
+    elif ref_map_path.exists():
+        with ref_map_path.open("r", encoding="utf-8-sig", newline="") as handle:
             for row in csv.DictReader(handle):
                 row_copy = dict(row)
                 row_copy.setdefault("final_decision", "keep")
@@ -390,7 +483,7 @@ def verify_project(
         {
             normalize_doi(cell(r, "doi"))
             for r in records
-            if cell(r, "doi") and not extract_arxiv_id(cell(r, "doi"), cell(r, "source_url"))
+            if cell(r, "doi") and not extract_arxiv_id(cell(r, "doi"), cell(r, "source_url"), cell(r, "arxiv_id"))
         }
     )
     oa_batch, _ = lookup_openalex_batch_dois(non_arxiv_dois, headers=headers, mailto=mailto, timeout=timeout)
@@ -400,7 +493,8 @@ def verify_project(
         doi = normalize_doi(cell(rec, "doi"))
         url = cell(rec, "source_url")
         title = cell(rec, "title")
-        arxiv_id = extract_arxiv_id(doi, url)
+        arxiv_id = extract_arxiv_id(doi, url, cell(rec, "arxiv_id"))
+        _, openreview_id = extract_arxiv_and_openreview(doi, url, arxiv_id or "", cell(rec, "openreview_id"))
 
         match: dict | None = None
         last_err: str | None = None
@@ -437,6 +531,25 @@ def verify_project(
                         last_err = oa_err
         elif title:
             match, last_err = lookup_openalex_title(title, headers=headers, mailto=mailto, timeout=timeout)
+            if not match or title_similarity(title, match.get("matched_title") or "") < similarity_threshold:
+                cr_match, cr_err = lookup_crossref_title(title, headers=headers, mailto=mailto, timeout=timeout)
+                if cr_match and (
+                    not match
+                    or title_similarity(title, cr_match.get("matched_title") or "")
+                    > title_similarity(title, match.get("matched_title") or "")
+                ):
+                    match = cr_match
+                    last_err = None
+                elif not match and cr_err and cr_err != "not_found" and last_err in (None, "not_found"):
+                    last_err = cr_err
+            if (not match or title_similarity(title, match.get("matched_title") or "") < similarity_threshold) and openreview_id:
+                or_match, or_err = lookup_openreview_id(openreview_id, headers=headers, timeout=timeout)
+                if or_match:
+                    match = or_match
+                elif not match and or_err and or_err != "not_found":
+                    last_err = or_err
+        elif openreview_id:
+            match, last_err = lookup_openreview_id(openreview_id, headers=headers, timeout=timeout)
         else:
             results.append(
                 {
@@ -448,7 +561,7 @@ def verify_project(
                     "status": "not_found",
                     "source": None,
                     "title_similarity": 0.0,
-                    "reason": "Record has neither DOI, arXiv ID, nor title.",
+                    "reason": "Record has neither DOI, arXiv ID, OpenReview ID, nor title.",
                 }
             )
             continue
@@ -483,6 +596,7 @@ def verify_project(
         "network_error": sum(1 for r in results if r["status"] == "network_error"),
     }
     hard_failures = counts["retracted"] + counts["title_mismatch_chimera"] + counts["not_found"]
+    record_verification_tool(project / "metadata.json", "verify_citations.py")
     return {
         "project_dir": str(project),
         "verified_as_of": date.today().isoformat(),
@@ -497,7 +611,7 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project_dir", help="Path to the lit-review-v2 project directory")
+    parser.add_argument("project_dir", help="Path to the evidence-lit-review project directory")
     parser.add_argument("--mailto", default=None, help="Contact email for Crossref/OpenAlex polite pool headers")
     parser.add_argument(
         "--include-excluded",

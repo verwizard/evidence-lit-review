@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a blank, schema-stable lit-review-v2 project."""
+"""Create a blank, schema-stable evidence-lit-review v3.0 project."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from datetime import date
 from pathlib import Path
 
 try:
-    from schema import CSV_SCHEMAS
+    from schema import CSV_SCHEMAS, SCHEMA_VERSION, default_ai_disclosure
 except ImportError:  # pragma: no cover - supports python -m scripts.init_review_project
-    from .schema import CSV_SCHEMAS
+    from .schema import CSV_SCHEMAS, SCHEMA_VERSION, default_ai_disclosure
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
@@ -24,6 +24,7 @@ DRAFT_TEMPLATES = {
         "## 摘要\n\n"
         "## 1. 综述范围与研究问题\n\n"
         "## 2. 方法与证据边界\n\n"
+        "### 2.1 AI 辅助与人工复核声明\n\n"
         "## 3. 纳入证据概况\n\n"
         "## 4. 技术路线综合\n\n"
         "## 5. 冲突、异质性与适用边界\n\n"
@@ -35,6 +36,7 @@ DRAFT_TEMPLATES = {
         "## Abstract\n\n"
         "## 1. Scope and Research Questions\n\n"
         "## 2. Methods and Evidence Boundaries\n\n"
+        "### 2.1 AI Assistance and Human Verification Disclosure\n\n"
         "## 3. Overview of Included Evidence\n\n"
         "## 4. Technical Route Synthesis\n\n"
         "## 5. Conflicts, Heterogeneity, and Applicability Boundaries\n\n"
@@ -59,6 +61,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Draft heading language; defaults to auto-detecting from --topic",
     )
     parser.add_argument("--review-type", default=None, help="Optional custom review_type label")
+    parser.add_argument(
+        "--ai-model",
+        default="",
+        help="Optional AI model or agent identifier for Cochrane-RAISE / PRISMA-trAIce disclosure",
+    )
     return parser.parse_args(argv)
 
 
@@ -92,6 +99,7 @@ def build_metadata(args: argparse.Namespace) -> dict:
     if args.search_mode == "systematic":
         notes.append("Systematic mode requires a user-supplied reproducible search protocol and complete export records.")
     return {
+        "schema_version": SCHEMA_VERSION,
         "name": Path(args.output).name,
         "topic": args.topic,
         "start_year": args.start_year,
@@ -110,6 +118,10 @@ def build_metadata(args: argparse.Namespace) -> dict:
         "exclude_count": 0,
         "strong_count": 0,
         "partial_count": 0,
+        "ai_assistance_disclosure": default_ai_disclosure(
+            model_or_agent=(args.ai_model or "").strip(),
+            initial_tool="init_review_project.py",
+        ),
         "notes": notes,
     }
 
@@ -148,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     lang = resolve_lang(args.lang, args.topic)
     draft = build_draft(args.topic, args.search_mode, lang)
     (project / "review_draft.md").write_text(draft, encoding="utf-8")
-    print(f"Created lit-review-v2 project: {project}")
+    print(f"Created evidence-lit-review project: {project}")
     return 0
 
 

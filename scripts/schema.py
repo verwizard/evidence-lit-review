@@ -1,25 +1,31 @@
-"""Shared CSV schemas and controlled vocabularies for lit-review-v2 project files."""
+"""Shared v3.0 CSV schemas, controlled vocabularies, and venue helpers for evidence-lit-review."""
 
 from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+SCHEMA_VERSION = "3.0"
 
 CSV_SCHEMAS = {
     "screening.csv": [
         "record_id", "study_id", "title", "authors", "year", "venue", "document_type",
-        "doi", "source_url", "candidate_source", "retrieval_date", "version_relation",
-        "pass_a_decision", "pass_a_reason", "pass_b_decision", "screening_reason",
-        "full_text_status", "final_decision",
+        "doi", "arxiv_id", "openreview_id", "source_url", "candidate_source", "retrieval_date",
+        "version_relation", "pass_a_decision", "pass_a_reason", "pass_b_decision",
+        "screening_reason", "full_text_status", "final_decision",
     ],
     "evidence_table.csv": [
-        "record_id", "study_id", "ref_no", "cite_key", "title", "authors", "year", "venue",
-        "doi", "technical_route", "research_question", "study_type", "datasets", "method",
-        "comparators", "outcomes", "key_findings", "limitations", "review_relevance",
-        "evidence_strength", "evidence_direction", "evidence_checked", "evidence_locator",
-        "methodological_quality", "quality_flags", "comparison_validity", "citable_claim",
-        "source_url",
+        "record_id", "ref_no", "cite_key", "technical_route", "research_question",
+        "study_type", "datasets", "method", "comparators", "outcomes", "key_findings",
+        "limitations", "review_relevance", "evidence_strength", "evidence_direction",
+        "evidence_checked", "evidence_locator", "methodological_quality", "quality_flags",
+        "comparison_validity", "citable_claim",
     ],
     "reference_map.csv": [
         "ref_no", "record_id", "study_id", "cite_key", "title", "authors", "year", "venue",
-        "doi", "version_relation", "evidence_strength", "methodological_quality", "source_url",
+        "doi", "arxiv_id", "openreview_id", "version_relation", "evidence_strength",
+        "methodological_quality", "source_url",
     ],
     "claim_registry.csv": [
         "claim_id", "claim_type", "claim", "supporting_refs", "contradicting_refs",
@@ -27,12 +33,13 @@ CSV_SCHEMAS = {
         "evidence_locators", "draft_section",
     ],
     "search_log.csv": [
-        "search_id", "search_mode", "source", "query_or_seed", "search_date", "start_year",
-        "end_year", "filters", "hit_count", "records_exported_or_added", "stopping_rule_note", "notes",
+        "search_id", "search_mode", "search_method", "source", "query_or_seed", "search_date",
+        "start_year", "end_year", "filters", "hit_count", "records_exported_or_added",
+        "stopping_rule_note", "notes",
     ],
     "comparison_matrix.csv": [
-        "comparison_id", "ref_a", "ref_b", "target_outcome", "dataset", "split", "metric",
-        "adaptation_protocol", "extra_data_comparable", "model_scale_comparable",
+        "comparison_id", "ref_a", "ref_b", "target_outcome", "dataset", "split_or_design",
+        "metric", "protocol_or_regime", "extra_data_comparable", "model_scale_comparable",
         "comparison_validity", "reason",
     ],
     "conflict_matrix.csv": [
@@ -44,15 +51,11 @@ CSV_SCHEMAS = {
         "synthesized_evidence", "main_metrics", "advantages", "limitations",
         "applicability_boundary", "main_heterogeneity", "confidence",
     ],
-    "claim_confidence.csv": [
-        "claim_id", "claim", "supporting_refs", "confidence", "partial_dependency",
-        "sensitivity_without_partial",
-    ],
     "coverage_audit.csv": [
         "dimension", "value", "n_records", "n_keep", "n_strong", "n_partial", "share_keep", "flag", "notes",
     ],
     "bibliometrics.csv": [
-        "record_id", "study_id", "ref_no", "venue", "venue_type",
+        "record_id", "ref_no", "venue", "venue_type",
         "journal_impact_factor", "impact_factor_year", "impact_factor_source",
         "cas_quartile", "cas_quartile_year", "cas_quartile_source",
         "conference_tier", "conference_tier_source", "citation_count",
@@ -61,11 +64,11 @@ CSV_SCHEMAS = {
 }
 
 OPTIONAL_FILES = ("bibliometrics.csv",)
-DERIVED_FILES = ("reference_map.csv", "claim_confidence.csv", "coverage_audit.csv")
+DERIVED_FILES = ("reference_map.csv", "coverage_audit.csv")
 REQUIRED_FILES = tuple(name for name in CSV_SCHEMAS if name not in OPTIONAL_FILES) + ("metadata.json", "review_draft.md")
 
-# Controlled vocabularies shared by lint and documentation.
-# Legacy aliases (e.g. "higher" alongside "high") are accepted so older projects continue to validate.
+HUMAN_VERIFICATION_STATUSES = {"pending", "spot_checked", "fully_verified"}
+
 ENUM_SCHEMAS: dict[str, dict[str, set[str]]] = {
     "screening.csv": {
         "pass_a_decision": {"keep", "exclude"},
@@ -89,13 +92,13 @@ ENUM_SCHEMAS: dict[str, dict[str, set[str]]] = {
     },
     "evidence_table.csv": {
         "evidence_strength": {"strong", "partial"},
-        "methodological_quality": {"high", "higher", "moderate", "low", "unclear"},
+        "methodological_quality": {"high", "moderate", "low", "unclear"},
         "evidence_direction": {"supportive", "mixed", "contradictory", "inconclusive", "neutral"},
         "comparison_validity": {"comparable", "partially_comparable", "not_comparable"},
     },
     "reference_map.csv": {
         "evidence_strength": {"strong", "partial"},
-        "methodological_quality": {"high", "higher", "moderate", "low", "unclear"},
+        "methodological_quality": {"high", "moderate", "low", "unclear"},
     },
     "claim_registry.csv": {
         "claim_type": {
@@ -109,15 +112,18 @@ ENUM_SCHEMAS: dict[str, dict[str, set[str]]] = {
             "methodological",
             "other",
         },
-        "confidence": {"high", "higher", "moderate", "low"},
-        "partial_dependency": {"none", "low", "medium", "moderate", "high"},
-    },
-    "claim_confidence.csv": {
-        "confidence": {"high", "higher", "moderate", "low"},
-        "partial_dependency": {"none", "low", "medium", "moderate", "high"},
+        "confidence": {"high", "moderate", "low"},
+        "partial_dependency": {"none", "low", "medium", "high"},
     },
     "search_log.csv": {
         "search_mode": {"targeted", "systematic"},
+        "search_method": {
+            "keyword_search",
+            "backward_snowball",
+            "forward_snowball",
+            "seed_import",
+            "manual_seed",
+        },
     },
     "comparison_matrix.csv": {
         "extra_data_comparable": {"yes", "no", "partially", "unclear", "not_applicable"},
@@ -126,10 +132,10 @@ ENUM_SCHEMAS: dict[str, dict[str, set[str]]] = {
     },
     "conflict_matrix.csv": {
         "comparison_validity": {"comparable", "partially_comparable", "not_comparable"},
-        "confidence": {"high", "higher", "moderate", "low"},
+        "confidence": {"high", "moderate", "low"},
     },
     "evidence_matrix_by_route.csv": {
-        "confidence": {"high", "higher", "moderate", "low"},
+        "confidence": {"high", "moderate", "low"},
     },
     "bibliometrics.csv": {
         "venue_type": {
@@ -144,3 +150,104 @@ ENUM_SCHEMAS: dict[str, dict[str, set[str]]] = {
         "bibliometric_status": {"verified", "partial", "not_verified", "not_applicable"},
     },
 }
+
+ARXIV_ID_RE = re.compile(r"^(?:\d{4}\.\d{4,5}(?:v\d+)?|[a-z\-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)$", re.IGNORECASE)
+ARXIV_EXTRACT_RE = re.compile(
+    r"(?:10\.48550/arxiv\.|arxiv\.org/(?:abs|pdf)/|^arxiv:)(\d{4}\.\d{4,5}(?:v\d+)?|[a-z\-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)",
+    re.IGNORECASE,
+)
+OPENREVIEW_EXTRACT_RE = re.compile(r"openreview\.net/(?:forum|pdf)\?id=([A-Za-z0-9_\-]+)", re.IGNORECASE)
+OPENREVIEW_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{5,40}$")
+
+CCF_CATALOG_SOURCE = "CCF Recommended International Academic Conferences and Periodicals Catalog"
+
+NON_MAIN_TRACK_VENUE_RE = re.compile(
+    r"\bfindings\s+of\b|\bextended\s+abstracts?\b|\bcompanion\b|\bdemo(?:nstration)?s?\b"
+    r"|\bposter\s+track\b|\bdoctoral\s+consortium\b|\btutorials?\b",
+    re.IGNORECASE,
+)
+
+# Curated STEM/AI/CS CCF conference tier rules: (tier, regex_pattern)
+CCF_CONFERENCE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("CCF-A", re.compile(r"\b(?:CVPR|ICCV|NeurIPS|NIPS|ICML|AAAI|IJCAI|ACL|KDD|SIGKDD|SIGIR|WWW|TheWebConf|OSDI|SOSP|USENIX\s+ATC|USENIX\s+FAST|ASPLOS|ISCA|MICRO|HPCA|SIGCOMM|MobiCom|INFOCOM|CCS|NDSS|USENIX\s+Security|ICSE|FSE|ESEC/FSE|ASE|ISSTA|PLDI|POPL|OOPSLA|SIGMOD|VLDB|ICDE|STOC|FOCS|SODA|IEEE\s+VR|ACM\s+MM)\b", re.IGNORECASE)),
+    ("CCF-A", re.compile(r"international\s+conference\s+on\s+machine\s+learning|neural\s+information\s+processing\s+systems|computer\s+vision\s+and\s+pattern\s+recognition|international\s+conference\s+on\s+computer\s+vision|association\s+for\s+computational\s+linguistics|international\s+joint\s+conference\s+on\s+artificial\s+intelligence|aaai\s+conference\s+on\s+artificial\s+intelligence|conference\s+on\s+file\s+and\s+storage\s+technologies|ieee\s+conference\s+on\s+virtual\s+reality", re.IGNORECASE)),
+    ("CCF-B", re.compile(r"\b(?:ECCV|EMNLP|NAACL|COLING|ICRA|IROS|ICASSP|INTERSPEECH|ICME|ICDM|SDM|CIKM|WSDM|RecSys|ECAI|UAI|COLT|AISTATS|CoRL|RSS|MICCAI|BIBM|EuroSys|ICDCS|CoNEXT|IMC|ACSAC|RAID|DSN|ISSRE|SANER|ICPC|CAiSE|EDBT|DASFAA)\b", re.IGNORECASE)),
+    ("CCF-B", re.compile(r"european\s+conference\s+on\s+computer\s+vision|empirical\s+methods\s+in\s+natural\s+language\s+processing|robotics\s+and\s+automation|intelligent\s+robots\s+and\s+systems|international\s+conference\s+on\s+multimedia\s+and\s+expo", re.IGNORECASE)),
+    ("CCF-C", re.compile(r"\b(?:WACV|BMVC|ACCV|ICPR|ICIP|IJCNN|ICONIP|PRICAI|CoNLL|AACL|EACL|PAKDD|PKDD|ECML|ICANN|FG|IJCB)\b", re.IGNORECASE)),
+)
+
+
+def match_ccf_conference_tier(venue: str, venue_type: str = "") -> tuple[str, str]:
+    """Return (ccf_tier, catalog_source) for recognized non-workshop main-track CS/AI conferences."""
+    v = (venue or "").strip()
+    vt = (venue_type or "").strip().lower()
+    if not v:
+        return "", ""
+    if "workshop" in v.lower() or "workshop" in vt or re.search(r"\b[A-Z]+W\b", v):
+        return "", ""
+    if NON_MAIN_TRACK_VENUE_RE.search(v):
+        return "", ""
+    if vt in {"journal", "preprint", "book_chapter"}:
+        return "", ""
+    for tier, pattern in CCF_CONFERENCE_RULES:
+        if pattern.search(v):
+            return tier, CCF_CATALOG_SOURCE
+    return "", ""
+
+
+def extract_arxiv_and_openreview(doi: str, url: str, existing_arxiv: str = "", existing_or: str = "") -> tuple[str, str]:
+    """Extract canonical arxiv_id and openreview_id from DOI/URL fields when not already set."""
+    arxiv_id = (existing_arxiv or "").strip()
+    openreview_id = (existing_or or "").strip()
+    if not arxiv_id:
+        for text in (doi or "", url or ""):
+            m = ARXIV_EXTRACT_RE.search(text)
+            if m:
+                arxiv_id = re.sub(r"\.pdf$", "", m.group(1), flags=re.IGNORECASE)
+                break
+    if not openreview_id and url:
+        m = OPENREVIEW_EXTRACT_RE.search(url)
+        if m:
+            openreview_id = m.group(1)
+    return arxiv_id, openreview_id
+
+
+def default_ai_disclosure(model_or_agent: str = "", initial_tool: str = "") -> dict[str, object]:
+    tools = [initial_tool] if initial_tool else []
+    return {
+        "standard": "Cochrane-RAISE / PRISMA-trAIce",
+        "model_or_agent": model_or_agent,
+        "assisted_stages": ["search", "screening", "extraction", "synthesis", "drafting"],
+        "verification_tools_run": tools,
+        "human_verification_status": "pending",
+        "disclosure_note": (
+            "AI-assisted evidence synthesis; human researcher retains final accountability "
+            "for study eligibility, full-text verification, and synthesis claims."
+        ),
+    }
+
+
+def record_verification_tool(metadata_path: Path, tool_name: str) -> None:
+    """Idempotently record a deterministic CLI tool execution in metadata.json."""
+    if not metadata_path.is_file():
+        return
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict):
+            return
+        disc = metadata.get("ai_assistance_disclosure")
+        if not isinstance(disc, dict):
+            disc = default_ai_disclosure()
+            metadata["ai_assistance_disclosure"] = disc
+        tools = disc.get("verification_tools_run")
+        if not isinstance(tools, list):
+            tools = []
+        if tool_name not in tools:
+            tools.append(tool_name)
+            disc["verification_tools_run"] = tools
+            metadata_path.write_text(
+                json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return

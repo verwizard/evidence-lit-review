@@ -1,7 +1,8 @@
-"""Automated package specification and doc-code consistency tests for lit-review-v2."""
+"""Automated package specification and doc-code consistency tests for evidence-lit-review."""
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import unittest
@@ -11,18 +12,9 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from scripts.schema import CSV_SCHEMAS, ENUM_SCHEMAS
+from scripts.schema import CSV_SCHEMAS, ENUM_SCHEMAS, HUMAN_VERIFICATION_STATUSES
 
-LEGACY_ENUM_ALIASES = {
-    ("claim_registry.csv", "confidence"): {"higher"},
-    ("claim_confidence.csv", "confidence"): {"higher"},
-    ("conflict_matrix.csv", "confidence"): {"higher"},
-    ("evidence_matrix_by_route.csv", "confidence"): {"higher"},
-    ("claim_registry.csv", "partial_dependency"): {"moderate"},
-    ("claim_confidence.csv", "partial_dependency"): {"moderate"},
-    ("evidence_table.csv", "methodological_quality"): {"higher"},
-    ("reference_map.csv", "methodological_quality"): {"higher"},
-}
+PRE_RENAME_CHECKOUT_NAMES = {"lit-review-v2", "lit-review-v2-codex-skill"}
 
 
 def parse_simple_yaml(raw: str) -> dict:
@@ -60,11 +52,14 @@ class SkillSpecTests(unittest.TestCase):
     def test_skill_md_frontmatter_meets_open_spec(self) -> None:
         fm, _ = load_skill_frontmatter()
         name = fm.get("name", "")
+        self.assertEqual(name, "evidence-lit-review")
         self.assertTrue(1 <= len(name) <= 64)
         self.assertRegex(name, r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
         self.assertTrue(
-            PACKAGE_ROOT.name == name or PACKAGE_ROOT.name.startswith(f"{name}-"),
-            f"Directory '{PACKAGE_ROOT.name}' should match skill name '{name}' (or repo checkout '{name}-*')",
+            PACKAGE_ROOT.name == name
+            or PACKAGE_ROOT.name.startswith(f"{name}-")
+            or PACKAGE_ROOT.name in PRE_RENAME_CHECKOUT_NAMES,
+            f"Directory '{PACKAGE_ROOT.name}' should match skill name '{name}' (or transitional repo checkout)",
         )
 
         desc = fm.get("description", "")
@@ -89,7 +84,7 @@ class SkillSpecTests(unittest.TestCase):
     def test_skill_md_is_concise_and_free_of_hardcoded_years(self) -> None:
         text = (PACKAGE_ROOT / "SKILL.md").read_text(encoding="utf-8")
         lines = text.splitlines()
-        self.assertLessEqual(len(lines), 150, f"SKILL.md grew too long ({len(lines)} lines)")
+        self.assertLessEqual(len(lines), 80, f"SKILL.md grew too long ({len(lines)} lines; keep <= 80)")
         self.assertEqual(
             re.findall(r"\b202[4-9]\b", text),
             [],
@@ -123,12 +118,13 @@ class SkillSpecTests(unittest.TestCase):
         openai_cfg = parse_simple_yaml(openai_raw)
         iface = openai_cfg.get("interface", {})
         self.assertIsInstance(iface, dict)
-        self.assertTrue(iface.get("display_name"))
+        self.assertEqual(iface.get("display_name"), "Evidence Lit Review")
         self.assertEqual(iface.get("short_description"), fm["metadata"]["short-description"])
         self.assertIn(f"${fm['name']}", iface.get("default_prompt", ""))
 
     def test_schemas_md_columns_exact_match_schema_py(self) -> None:
         schemas_md = (PACKAGE_ROOT / "references" / "schemas.md").read_text(encoding="utf-8")
+        self.assertNotIn("claim_confidence.csv", schemas_md)
         for filename, code_cols in CSV_SCHEMAS.items():
             match = re.search(rf"{re.escape(filename)}:\s*\n([^\n]+)", schemas_md)
             if not match:
@@ -142,13 +138,14 @@ class SkillSpecTests(unittest.TestCase):
         for filename, col_map in ENUM_SCHEMAS.items():
             for col, allowed in col_map.items():
                 self.assertIn(f"`{col}`", schemas_md, f"Enum column '{col}' ({filename}) missing from schemas.md")
-                legacy = LEGACY_ENUM_ALIASES.get((filename, col), set())
-                for val in sorted(allowed - legacy):
+                for val in sorted(allowed):
                     self.assertIn(
                         f"`{val}`",
                         schemas_md,
                         f"Enum value '{val}' for {filename}.{col} missing from schemas.md",
                     )
+        for hvs in sorted(HUMAN_VERIFICATION_STATUSES):
+            self.assertIn(f"`{hvs}`", schemas_md)
 
     def test_changelog_records_current_version(self) -> None:
         fm, _ = load_skill_frontmatter()
@@ -156,16 +153,58 @@ class SkillSpecTests(unittest.TestCase):
         changelog = (PACKAGE_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn(f"## [{version}]", changelog)
 
-    def test_all_cli_scripts_are_linked_in_skill_md(self) -> None:
+    def test_all_cli_scripts_and_references_are_linked_in_skill_md(self) -> None:
         skill_md = (PACKAGE_ROOT / "SKILL.md").read_text(encoding="utf-8")
         for script_name in (
             "scripts/init_review_project.py",
+            "scripts/lit_search.py",
             "scripts/sync_derived.py",
             "scripts/verify_citations.py",
             "scripts/review_lint.py",
+            "scripts/migrate_v2_to_v3.py",
         ):
             self.assertIn(f"({script_name})", skill_md, f"{script_name} should be linked from SKILL.md")
             self.assertTrue((PACKAGE_ROOT / script_name).is_file())
+        for ref_name in (
+            "references/workflow.md",
+            "references/schemas.md",
+            "references/mini-example.md",
+            "references/scripts-cli.md",
+            "references/mcp-integration.md",
+        ):
+            self.assertIn(f"({ref_name})", skill_md, f"{ref_name} should be linked from SKILL.md")
+            self.assertTrue((PACKAGE_ROOT / ref_name).is_file())
+
+    def test_evals_json_matches_skill_and_benchmark_contract(self) -> None:
+        fm, _ = load_skill_frontmatter()
+        evals_path = PACKAGE_ROOT / "evals" / "evals.json"
+        self.assertTrue(evals_path.is_file(), "evals/evals.json must exist")
+        payload = json.loads(evals_path.read_text(encoding="utf-8"))
+        self.assertEqual(payload.get("skill_name"), fm["name"])
+        self.assertEqual(payload.get("version"), fm["metadata"]["version"])
+
+        triggers = payload.get("trigger_evals", [])
+        self.assertEqual(len(triggers), 30)
+        ids = {item["id"] for item in triggers}
+        self.assertEqual(len(ids), 30)
+        cats = [item["category"] for item in triggers]
+        self.assertEqual(cats.count("positive"), 10)
+        self.assertEqual(cats.count("negative"), 10)
+        self.assertEqual(cats.count("boundary"), 10)
+        langs = {item["lang"] for item in triggers}
+        self.assertEqual(langs, {"zh", "en"})
+        for item in triggers:
+            self.assertIsInstance(item.get("should_trigger"), bool)
+            self.assertTrue(item.get("prompt"))
+            self.assertTrue(item.get("rationale"))
+
+        exec_evals = payload.get("execution_evals", [])
+        self.assertGreaterEqual(len(exec_evals), 4)
+        for item in exec_evals:
+            self.assertTrue(item.get("id"))
+            self.assertTrue(item.get("prompt"))
+            self.assertIsInstance(item.get("assertions"), list)
+            self.assertGreaterEqual(len(item["assertions"]), 2)
 
 
 if __name__ == "__main__":

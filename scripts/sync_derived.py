@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministically synchronize derived files and counts in a lit-review-v2 project."""
+"""Deterministically synchronize derived files and counts in an evidence-lit-review project."""
 
 from __future__ import annotations
 
@@ -13,9 +13,21 @@ from datetime import date
 from pathlib import Path
 
 try:
-    from schema import CSV_SCHEMAS
+    from schema import (
+        ARXIV_ID_RE,
+        CSV_SCHEMAS,
+        extract_arxiv_and_openreview,
+        match_ccf_conference_tier,
+        record_verification_tool,
+    )
 except ImportError:  # pragma: no cover - supports python -m scripts.sync_derived
-    from .schema import CSV_SCHEMAS
+    from .schema import (
+        ARXIV_ID_RE,
+        CSV_SCHEMAS,
+        extract_arxiv_and_openreview,
+        match_ccf_conference_tier,
+        record_verification_tool,
+    )
 
 REF_HEADING_RE = re.compile(r"^(##\s+(?:参考文献|References)\s*)$", re.MULTILINE)
 NEXT_H2_RE = re.compile(r"^##\s+\S", re.MULTILINE)
@@ -85,17 +97,19 @@ def build_reference_map(
                 {
                     "ref_no": ref_no,
                     "record_id": rec_id,
-                    "study_id": cell(ev, "study_id") or cell(sc, "study_id"),
+                    "study_id": cell(sc, "study_id"),
                     "cite_key": cell(ev, "cite_key"),
-                    "title": cell(ev, "title") or cell(sc, "title"),
-                    "authors": cell(ev, "authors") or cell(sc, "authors"),
-                    "year": cell(ev, "year") or cell(sc, "year"),
-                    "venue": cell(ev, "venue") or cell(sc, "venue"),
-                    "doi": cell(ev, "doi") or cell(sc, "doi"),
+                    "title": cell(sc, "title"),
+                    "authors": cell(sc, "authors"),
+                    "year": cell(sc, "year"),
+                    "venue": cell(sc, "venue"),
+                    "doi": cell(sc, "doi"),
+                    "arxiv_id": cell(sc, "arxiv_id"),
+                    "openreview_id": cell(sc, "openreview_id"),
                     "version_relation": version_rel,
                     "evidence_strength": cell(ev, "evidence_strength"),
                     "methodological_quality": cell(ev, "methodological_quality"),
-                    "source_url": cell(ev, "source_url") or cell(sc, "source_url"),
+                    "source_url": cell(sc, "source_url"),
                 },
             )
         )
@@ -103,9 +117,54 @@ def build_reference_map(
     return [item[1] for item in mapped]
 
 
-def build_claim_confidence(claims: list[dict[str, str]]) -> list[dict[str, str]]:
-    fields = CSV_SCHEMAS["claim_confidence.csv"]
-    return [{field: cell(row, field) for field in fields} for row in claims]
+def infer_venue_type(doc_type: str, venue: str) -> str:
+    dt = (doc_type or "").lower()
+    v = (venue or "").lower()
+    if "workshop" in dt or "workshop" in v:
+        return "workshop"
+    if "conference" in dt or "proceeding" in v:
+        return "conference"
+    if "preprint" in dt or v == "arxiv":
+        return "preprint"
+    if "book" in dt or "chapter" in dt:
+        return "book_chapter"
+    return "journal"
+
+
+def sync_bibliometrics_rows(
+    screening: list[dict[str, str]],
+    reference_map: list[dict[str, str]],
+    existing_bib: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    sc_by_id = {cell(r, "record_id"): r for r in screening if cell(r, "record_id")}
+    prev_by_id = {cell(r, "record_id"): r for r in existing_bib if cell(r, "record_id")}
+    synced: list[dict[str, str]] = []
+    for rm in reference_map:
+        rid = cell(rm, "record_id")
+        if not rid:
+            continue
+        sc = sc_by_id.get(rid, {})
+        prev = prev_by_id.get(rid, {})
+        row = {f: cell(prev, f) for f in CSV_SCHEMAS["bibliometrics.csv"]}
+        row["record_id"] = rid
+        row["ref_no"] = cell(rm, "ref_no") or row["ref_no"]
+        venue = row["venue"] or cell(sc, "venue")
+        row["venue"] = venue
+        vtype = row["venue_type"] or infer_venue_type(cell(sc, "document_type"), venue)
+        row["venue_type"] = vtype
+        if not row["conference_tier"]:
+            tier, tier_src = match_ccf_conference_tier(venue, vtype)
+            if tier:
+                row["conference_tier"] = tier
+                row["conference_tier_source"] = tier_src
+        has_any_metric = any(
+            bool(row[k])
+            for k in ("journal_impact_factor", "cas_quartile", "conference_tier", "citation_count")
+        )
+        if not row["bibliometric_status"] or (row["bibliometric_status"] == "not_verified" and has_any_metric):
+            row["bibliometric_status"] = "partial" if has_any_metric else "not_verified"
+        synced.append(row)
+    return synced
 
 
 def format_share(n_keep: int, total_keep: int) -> str:
@@ -243,6 +302,8 @@ def format_reference_entry(row: dict[str, str]) -> str:
     title = cell(row, "title") or "Untitled"
     venue = cell(row, "venue")
     doi = cell(row, "doi")
+    arxiv_id = cell(row, "arxiv_id")
+    openreview_id = cell(row, "openreview_id")
     url = cell(row, "source_url")
     strength = cell(row, "evidence_strength")
 
@@ -252,8 +313,12 @@ def format_reference_entry(row: dict[str, str]) -> str:
     if doi:
         clean_doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi)
         parts.append(f"DOI: https://doi.org/{clean_doi}")
+    elif arxiv_id:
+        parts.append(f"arXiv:{arxiv_id} ({url or f'https://arxiv.org/abs/{arxiv_id}'})")
     elif url:
         parts.append(f"URL: {url}")
+    elif openreview_id:
+        parts.append(f"URL: https://openreview.net/forum?id={openreview_id}")
     if strength == "partial":
         parts.append("[partial evidence]")
     return " ".join(parts)
@@ -357,7 +422,13 @@ def build_bibtex_and_csl(
         year = cell(row, "year")
         venue = cell(row, "venue")
         doi = _normalize_doi(cell(row, "doi"))
+        arxiv_id = cell(row, "arxiv_id")
+        openreview_id = cell(row, "openreview_id")
         url = cell(row, "source_url")
+        if not url and openreview_id:
+            url = f"https://openreview.net/forum?id={openreview_id}"
+        elif not url and arxiv_id:
+            url = f"https://arxiv.org/abs/{arxiv_id}"
         strength = cell(row, "evidence_strength")
 
         fields: list[tuple[str, str]] = []
@@ -370,6 +441,9 @@ def build_bibtex_and_csl(
             fields.append(("year", year))
         if doi:
             fields.append(("doi", doi))
+        if arxiv_id:
+            fields.append(("eprint", arxiv_id))
+            fields.append(("archivePrefix", "arXiv"))
         if url:
             fields.append(("url", url))
         if strength == "partial":
@@ -501,14 +575,27 @@ def parse_bibtex_entries(text: str) -> list[dict[str, str]]:
     return entries
 
 
+def _base_arxiv(arxiv_id: str) -> str:
+    cleaned = re.sub(r"^arxiv:", "", (arxiv_id or "").strip(), flags=re.IGNORECASE)
+    return re.sub(r"v\d+$", "", cleaned, flags=re.IGNORECASE).lower()
+
+
 def import_bibtex_seeds(
     bib_path: Path,
     screening: list[dict[str, str]],
     search_log: list[dict[str, str]],
+    *,
+    search_mode: str = "targeted",
 ) -> tuple[int, list[str]]:
     """Append deduplicated BibTeX seed entries into screening and search_log lists."""
     entries = parse_bibtex_entries(bib_path.read_text(encoding="utf-8-sig"))
-    existing_dois = {_normalize_doi(cell(r, "doi")).lower() for r in screening if cell(r, "doi")}
+    existing_dois = {
+        _normalize_doi(cell(r, "doi")).lower()
+        for r in screening
+        if cell(r, "doi") and not _normalize_doi(cell(r, "doi")).lower().startswith("10.48550/arxiv.")
+    }
+    existing_arxiv = {_base_arxiv(cell(r, "arxiv_id")) for r in screening if cell(r, "arxiv_id")}
+    existing_openreview = {cell(r, "openreview_id") for r in screening if cell(r, "openreview_id")}
     existing_titles = {_normalize_title_key(cell(r, "title")) for r in screening if cell(r, "title")}
 
     used_r_nums = [
@@ -530,9 +617,18 @@ def import_bibtex_seeds(
     for entry in entries:
         title = entry.get("title", "").strip()
         doi = _normalize_doi(entry.get("doi", ""))
-        if not title and not doi:
+        url = entry.get("url", "").strip()
+        raw_eprint = re.sub(r"^arxiv:", "", entry.get("eprint", "").strip(), flags=re.IGNORECASE)
+        explicit_arxiv = raw_eprint if (raw_eprint and ARXIV_ID_RE.match(raw_eprint)) else ""
+        arxiv_id, openreview_id = extract_arxiv_and_openreview(doi, url, explicit_arxiv, "")
+
+        if not any((title, doi, arxiv_id, openreview_id)):
             continue
-        if doi and doi.lower() in existing_dois:
+        if doi and not doi.lower().startswith("10.48550/arxiv.") and doi.lower() in existing_dois:
+            continue
+        if arxiv_id and _base_arxiv(arxiv_id) in existing_arxiv:
+            continue
+        if openreview_id and openreview_id in existing_openreview:
             continue
         t_key = _normalize_title_key(title)
         if t_key and t_key in existing_titles:
@@ -545,7 +641,7 @@ def import_bibtex_seeds(
 
         authors_raw = entry.get("author", "")
         authors_clean = "; ".join(a.strip() for a in re.split(r"\s+and\s+", authors_raw) if a.strip()) if authors_raw else ""
-        venue = entry.get("journal") or entry.get("booktitle") or entry.get("howpublished") or ""
+        venue = entry.get("journal") or entry.get("booktitle") or entry.get("howpublished") or ("arXiv" if arxiv_id and not doi else "")
         etype = entry.get("_type", "article")
         if etype in {"inproceedings", "conference"}:
             doc_type = "conference paper"
@@ -556,9 +652,13 @@ def import_bibtex_seeds(
         else:
             doc_type = "journal paper"
 
-        url = entry.get("url", "").strip()
-        if not url and doi:
-            url = f"https://doi.org/{doi}"
+        if not url:
+            if doi:
+                url = f"https://doi.org/{doi}"
+            elif openreview_id:
+                url = f"https://openreview.net/forum?id={openreview_id}"
+            elif arxiv_id:
+                url = f"https://arxiv.org/abs/{arxiv_id}"
 
         new_row = {field: "" for field in CSV_SCHEMAS["screening.csv"]}
         new_row.update(
@@ -571,6 +671,8 @@ def import_bibtex_seeds(
                 "venue": venue,
                 "document_type": doc_type,
                 "doi": doi,
+                "arxiv_id": arxiv_id,
+                "openreview_id": openreview_id,
                 "source_url": url,
                 "candidate_source": source_label,
                 "retrieval_date": today,
@@ -580,8 +682,12 @@ def import_bibtex_seeds(
         )
         screening.append(new_row)
         added_ids.append(rec_id)
-        if doi:
+        if doi and not doi.lower().startswith("10.48550/arxiv."):
             existing_dois.add(doi.lower())
+        if arxiv_id:
+            existing_arxiv.add(_base_arxiv(arxiv_id))
+        if openreview_id:
+            existing_openreview.add(openreview_id)
         if t_key:
             existing_titles.add(t_key)
 
@@ -597,7 +703,8 @@ def import_bibtex_seeds(
         q_row.update(
             {
                 "search_id": f"Q{next_q:02d}",
-                "search_mode": "targeted",
+                "search_mode": search_mode if search_mode in {"targeted", "systematic"} else "targeted",
+                "search_method": "seed_import",
                 "source": source_label,
                 "query_or_seed": f"Seed BibTeX file: {bib_path.name}",
                 "search_date": today,
@@ -643,7 +750,7 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project_dir", help="Path to the lit-review-v2 project directory")
+    parser.add_argument("project_dir", help="Path to the evidence-lit-review project directory")
     parser.add_argument(
         "--assign-missing-refs",
         action="store_true",
@@ -672,22 +779,29 @@ def main(argv: list[str] | None = None) -> int:
 
     screening_path = project / "screening.csv"
     evidence_path = project / "evidence_table.csv"
-    claims_path = project / "claim_registry.csv"
     search_log_path = project / "search_log.csv"
     metadata_path = project / "metadata.json"
     draft_path = project / "review_draft.md"
 
     screening = read_csv_rows(screening_path)
     evidence = read_csv_rows(evidence_path)
-    claims = read_csv_rows(claims_path)
     search_log = read_csv_rows(search_log_path)
+
+    metadata: dict = {}
+    if metadata_path.exists():
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
 
     imported_bib_count = 0
     if args.import_bib:
         import_path = Path(args.import_bib).expanduser().resolve()
         if not import_path.is_file():
             raise SystemExit(f"BibTeX seed file does not exist: {import_path}")
-        imported_bib_count, _ = import_bibtex_seeds(import_path, screening, search_log)
+        imported_bib_count, _ = import_bibtex_seeds(
+            import_path,
+            screening,
+            search_log,
+            search_mode=str(metadata.get("search_mode") or "targeted"),
+        )
         if imported_bib_count > 0:
             write_csv_rows(screening_path, CSV_SCHEMAS["screening.csv"], screening)
             write_csv_rows(search_log_path, CSV_SCHEMAS["search_log.csv"], search_log)
@@ -695,15 +809,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.assign_missing_refs and assign_missing_ref_nos(evidence):
         write_csv_rows(evidence_path, CSV_SCHEMAS["evidence_table.csv"], evidence)
 
-    metadata: dict = {}
-    if metadata_path.exists():
-        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     metadata = update_metadata_counts(metadata, screening, evidence)
     if metadata_path.exists():
         metadata_path.write_text(
             json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+        record_verification_tool(metadata_path, "sync_derived.py")
 
     reference_map = build_reference_map(screening, evidence)
     write_csv_rows(project / "reference_map.csv", CSV_SCHEMAS["reference_map.csv"], reference_map)
@@ -711,20 +823,10 @@ def main(argv: list[str] | None = None) -> int:
     bib_path = project / "bibliometrics.csv"
     bib_rows: list[dict[str, str]] = []
     if bib_path.exists():
-        bib_rows = read_csv_rows(bib_path)
-        if bib_rows:
-            ref_by_id = {row["record_id"]: row["ref_no"] for row in reference_map if row.get("record_id") and row.get("ref_no")}
-            bib_changed = False
-            for brow in bib_rows:
-                mapped_ref = ref_by_id.get(cell(brow, "record_id"))
-                if mapped_ref and cell(brow, "ref_no") != mapped_ref:
-                    brow["ref_no"] = mapped_ref
-                    bib_changed = True
-            if bib_changed:
-                write_csv_rows(bib_path, CSV_SCHEMAS["bibliometrics.csv"], bib_rows)
-
-    claim_confidence = build_claim_confidence(claims)
-    write_csv_rows(project / "claim_confidence.csv", CSV_SCHEMAS["claim_confidence.csv"], claim_confidence)
+        existing_bib = read_csv_rows(bib_path)
+        bib_rows = sync_bibliometrics_rows(screening, reference_map, existing_bib)
+        if bib_rows != existing_bib:
+            write_csv_rows(bib_path, CSV_SCHEMAS["bibliometrics.csv"], bib_rows)
 
     coverage_audit = build_coverage_audit(screening, evidence, metadata)
     write_csv_rows(project / "coverage_audit.csv", CSV_SCHEMAS["coverage_audit.csv"], coverage_audit)
@@ -749,7 +851,7 @@ def main(argv: list[str] | None = None) -> int:
         "project_dir": str(project),
         "synced": {
             "reference_map_rows": len(reference_map),
-            "claim_confidence_rows": len(claim_confidence),
+            "bibliometrics_rows": len(bib_rows),
             "coverage_audit_rows": len(coverage_audit),
             "candidate_count": metadata["candidate_count"],
             "keep_count": metadata["keep_count"],

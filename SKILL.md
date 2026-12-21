@@ -1,58 +1,49 @@
 ---
-name: lit-review-v2
-description: "Builds targeted, evidence-traceable literature reviews (定向证据文献综述) optimized for STEM, AI, and empirical research from a topic, paper set, PDF folder, DOI/BibTeX list, or prior review after a cutoff date (增量更新). Use when tasks require two-stage screening (文献筛选), paper-level evidence tables (证据表), claim-to-source locators, technical-route synthesis, protocol-aware conflict analysis, citation verification, or BibTeX export; keep short Related Work or 国内外研究现状 requests (<5 papers) lightweight inline without empty CSV scaffolds. Do not use for single-paper reading notes, brief informal Q&A, citation-style reformatting only, statistical meta-analysis pooling, non-empirical humanities essays, or database-exhaustive PRISMA systematic reviews without a user-supplied protocol and export."
+name: evidence-lit-review
+description: "Builds targeted, evidence-traceable literature reviews (定向证据文献综述) optimized for STEM, AI, and empirical research from a topic, paper set, PDF folder, DOI/arXiv/OpenReview/BibTeX list, or prior review after a cutoff date (增量更新). Use when tasks require multi-source academic search and citation snowballing (文献检索与引文滚雪球), two-stage screening (文献筛选), paper-level evidence tables (证据表), claim-to-source locators, technical-route synthesis, protocol-aware conflict analysis, citation verification, BibTeX export, or Cochrane-RAISE AI transparency disclosure; keep short Related Work or 国内外研究现状 requests (<5 papers) lightweight inline without empty CSV scaffolds. Do not use for single-paper reading notes, brief informal Q&A, citation-style reformatting only, statistical meta-analysis pooling, non-empirical humanities essays, or database-exhaustive PRISMA systematic reviews without a user-supplied protocol and export."
 license: MIT
-compatibility: "Requires Python >= 3.8 (standard library only) for project scripts; optional API citation verification uses stdlib HTTPS calls to Crossref, OpenAlex, and arXiv; literature search and PDF inspection rely on host agent web/file tools."
+compatibility: "Requires Python >= 3.8 (standard library only, zero third-party packages) for project initialization, OpenAlex/arXiv/Semantic Scholar search & citation snowballing, derived-table & BibTeX sync, Crossref/OpenAlex/arXiv/OpenReview citation verification, v2-to-v3 migration, and semantic review lint."
 metadata:
-  version: "2.2.0"
+  version: "3.0.0"
   author: "overwizard ma (@verwizard)"
   short-description: "Evidence-traceable targeted literature reviews"
 ---
 
-# Lit Review v2
+# Evidence Lit Review
 
-Use this skill for a structured evidence review whose important claims can be traced to specific papers and evidence locations. It supports a new review, a review started from supplied papers or DOI records, and an incremental update after a previous search cutoff.
+Use this skill for a structured evidence review whose claims trace to specific papers and concrete source locations. It supports a new review, a seed-based review (PDFs, DOIs, arXiv/OpenReview IDs, or `.bib`), and an incremental update after a prior search cutoff.
 
 ## Invocation
 
-Activate by skill name `lit-review-v2` (for example `$lit-review-v2` in Codex, `/lit-review-v2` where slash-skill invocation is supported, or automatic routing in Agent Skills hosts). Always resolve helper scripts relative to this skill's directory rather than assuming the active workspace is the skill root.
+Activate by skill name `evidence-lit-review` (for example `$evidence-lit-review` in Codex, `/evidence-lit-review` where slash skills are supported, or automatic routing in Agent Skills hosts). Always resolve helper scripts relative to this skill's directory rather than assuming the active workspace is the skill root. To upgrade an older `lit-review-v2` (`v2.x`) project folder, run [scripts/migrate_v2_to_v3.py](scripts/migrate_v2_to_v3.py).
 
 ## Required boundaries
 
-- Call the result a **targeted evidence review** when the candidate set comes from curated seeds, targeted web searches, or selected venues. Do not claim systematic-review coverage, PRISMA counts, or database-exhaustive retrieval unless the user supplies a reproducible systematic-search protocol and its complete records.
-- Never invent a paper, DOI, result, dataset, quotation, or evidence locator. If only an abstract, metadata page, or partial PDF was checked, label the record `partial` and separate `verified` from `not_verified` content.
-- Do not rank results across papers solely because they report the same metric. Check dataset, split, adaptation protocol, extra training data, label budget, ensemble use, model scale, and compute constraints first.
-- Keep evidence strength separate from methodological quality. A paper can be well designed but only partially verifiable from the available source.
+- Call the result a **targeted evidence review** when candidates come from curated seeds, targeted API/web queries, or selected venues. Do not claim systematic-review coverage, PRISMA counts, or database-exhaustive retrieval unless the user supplies a reproducible systematic-search protocol and its complete export records.
+- Never invent a paper, author list, DOI, arXiv/OpenReview ID, result, dataset, quotation, or locator. If only an abstract, metadata page, or partial PDF was checked, label the record `partial` and separate `verified` from `not_verified` content.
+- Do not rank results across papers solely because they report the same metric. Check dataset, `split_or_design`, `protocol_or_regime`, extra data, model scale, and compute constraints first.
+- Keep `evidence_strength` separate from `methodological_quality`. Record transparent AI assistance and human verification status (`pending`, `spot_checked`, or `fully_verified`) aligned with Cochrane-RAISE / PRISMA-trAIce.
 
 ## Workflow
 
-1. Define the topic, years, document types, focus, inclusion criteria, exclusion criteria, search mode, cutoff date, output format, and project location. If required scope information is missing, ask the user concise questions before starting the file-backed review. If the user does not specify a project location, create the project under the current workspace using a topic-derived directory name and tell the user where it was created. If the user supplies PDFs, DOI records, or a reference list, treat them as the seed candidate set.
-2. Create or update the project with [scripts/init_review_project.py](scripts/init_review_project.py) when a file-backed project is useful (or import existing `.bib` seeds via `scripts/sync_derived.py --import-bib`). Record candidate provenance and every search/update family in `search_log.csv`.
-3. Run Pass A for topical relevance and a minimum evidence requirement. Run Pass B for document type, method clarity, experimental results, duplicate/version relations, and evidence availability. Preserve a reason for every exclusion in `screening.csv`.
-4. Read each kept paper far enough to fill paper-specific rows in `evidence_table.csv` (never repeat one generic boilerplate string across rows or copy identical text across `method`, `key_findings`, and `citable_claim`): dataset, method, comparators, outcomes, key findings, limitations, review relevance, evidence strength, direction, checked content, and a concrete `evidence_locator` such as `Sec. 4, p. 6, Table 3` (`strong` requires full-text locators, never abstract-only).
-5. Register synthesis claims in `claim_registry.csv` with concrete `[ref] locator` pairs before writing narrative. Record supporting and contradicting references, boundary conditions, confidence, and claim-specific partial sensitivity. Use `comparison_matrix.csv` for cross-paper comparisons that pass protocol checks.
-6. Synthesize normalized technical routes and conflicts in `evidence_matrix_by_route.csv` and `conflict_matrix.csv` (aligning `technical_route` names with `evidence_table.csv` and covering all kept studies). Preserve heterogeneity instead of forcing a single ranking.
-7. Write `review_draft.md` citing every kept study specifically in the analytical prose using plain bracketed numbers `[1]`, `[2]` (never wrapped in inline code backticks). Run [scripts/sync_derived.py](scripts/sync_derived.py) to deterministically populate `reference_map.csv`, `claim_confidence.csv`, `coverage_audit.csv`, `references.bib`, `references.csl.json`, `metadata.json` counts, and the rendered reference list in `review_draft.md`. When network access is available, run [scripts/verify_citations.py](scripts/verify_citations.py) to check DOIs, arXiv records, title fidelity, and retractions against Crossref/OpenAlex/arXiv, then run [scripts/review_lint.py](scripts/review_lint.py) and resolve all errors and warnings before delivery.
+1. Confirm topic, year window, document types, focus, inclusion/exclusion criteria, search mode, cutoff date, output format, and project location (ask concise questions first if core scope is missing; default location to a topic-named folder in the active workspace).
+2. Initialize the v3 project with [scripts/init_review_project.py](scripts/init_review_project.py) (`--ai-model <model_id>`). Build the deduplicated candidate pool in `screening.csv` and log provenance in `search_log.csv` using [scripts/lit_search.py](scripts/lit_search.py) (`--query` across OpenAlex/arXiv/Semantic Scholar and `--snowball-from` for backward/forward citation snowballing), host academic MCP tools (see [mcp-integration.md](references/mcp-integration.md)), or `scripts/sync_derived.py --import-bib`.
+3. Screen candidates in `screening.csv` (the single source of bibliographic truth, including `doi`, `arxiv_id`, and `openreview_id`): Pass A for topical relevance and minimum evidence; Pass B for publication type, method clarity, empirical results, duplicate/preprint version relations, and source checkability. Preserve a reason for every exclusion.
+4. Read each kept paper far enough to fill paper-specific rows in the 21-column `evidence_table.csv` (no duplicate bibliographic columns; never repeat boilerplate across rows or clone text across `method`, `key_findings`, and `citable_claim`), recording concrete `evidence_locator` anchors (`strong` requires full-text section/page/table/figure locators, never abstract-only).
+5. Register synthesis claims in `claim_registry.csv` with `[N] locator` pairs, boundary conditions, confidence, and claim-specific partial sensitivity. Record protocol-checked comparisons in `comparison_matrix.csv`, normalized routes covering all kept refs in `evidence_matrix_by_route.csv`, and heterogeneity in `conflict_matrix.csv`.
+6. Draft `review_draft.md` citing every kept study specifically in prose with plain `[1]`, `[2]` markers (never wrapped in backticks) and include the AI assistance / human verification disclosure subsection.
+7. When network access is available, run `scripts/lit_search.py <project_dir> --enrich-bibliometrics` to populate live citation counts and CCF conference tiers, and run [scripts/verify_citations.py](scripts/verify_citations.py) to verify DOIs, arXiv/OpenReview IDs, title fidelity, and retractions. Run [scripts/sync_derived.py](scripts/sync_derived.py) to generate `reference_map.csv`, `coverage_audit.csv`, `bibliometrics.csv` baseline rows, `references.bib`, `references.csl.json`, `metadata.json` counts, and rendered references, then pass [scripts/review_lint.py](scripts/review_lint.py) (`--strict` when enforcing full disclosure) with zero errors and warnings.
 
-Read [references/workflow.md](references/workflow.md) for quality red lines and paywall fallback SOP, [references/schemas.md](references/schemas.md) for controlled vocabularies and schemas, [references/mini-example.md](references/mini-example.md) for a two-study calibration example, and [references/scripts-cli.md](references/scripts-cli.md) for CLI flags and exit codes. Use the scripts only when a file-backed project or deterministic lint is useful; short inline Related Work or Q&A answers (<5 papers) do not need empty CSV files.
+Read [workflow.md](references/workflow.md) for quality red lines and paywall SOP, [schemas.md](references/schemas.md) for v3 schemas and controlled vocabularies, [mini-example.md](references/mini-example.md) for a two-study calibration example, [scripts-cli.md](references/scripts-cli.md) for CLI flags, and [mcp-integration.md](references/mcp-integration.md) for scholarly MCP routing. Short inline Related Work requests (<5 papers) do not need CSV files.
 
 ## Deliverables
 
-The standard project contains:
+- `metadata.json` (including `schema_version: "3.0"` and `ai_assistance_disclosure`) and `search_log.csv` (including `search_method`);
+- `screening.csv` (single bibliographic source of truth + Pass A/B decisions) and 21-column analytical `evidence_table.csv`;
+- `claim_registry.csv`, `comparison_matrix.csv`, `conflict_matrix.csv`, and `evidence_matrix_by_route.csv`;
+- Auto-derived `reference_map.csv`, `coverage_audit.csv`, `references.bib`, `references.csl.json`, and `bibliometrics.csv`;
+- `review_draft.md`, `citation_verification_report.json` (when verified online), and `review_lint_report.json`.
 
-- `metadata.json` and `search_log.csv` for scope, provenance, and stopping rules;
-- `screening.csv` for two-stage decisions and reasons;
-- `evidence_table.csv` for paper-level evidence;
-- `reference_map.csv`, `claim_registry.csv`, and `claim_confidence.csv` for traceable synthesis;
-- `comparison_matrix.csv`, `conflict_matrix.csv`, and `evidence_matrix_by_route.csv` for valid comparisons and route-level synthesis;
-- `coverage_audit.csv` for coverage and concentration checks;
-- `bibliometrics.csv` for optional, dated venue and citation annotations (created for new projects; legacy projects may omit it);
-- `review_draft.md` for the narrative draft and rendered reference list;
-- `references.bib` and `references.csl.json` for deterministic BibTeX/LaTeX/Zotero export;
-- `citation_verification_report.json` (when `verify_citations.py` is run) and `review_lint_report.json` for external bibliographic verification and internal consistency reporting.
+## Incremental updates
 
-When the user requests bilingual terminology, write technical terms in the narrative as `English term（中文术语）` on first and subsequent uses where clarity benefits; preserve official paper titles and venue names.
-
-## Inputs for an update
-
-For an existing project, preserve old `ref_no` values, search only after the supplied cutoff, append new eligible studies, and update the screening, evidence, claim, route, conflict, and draft files together. Mark any `end_year` not yet concluded as of `cutoff_date` (`final_year_complete: false`) as incomplete in metadata and prose.
+Preserve existing `ref_no` assignments, search/snowball only after the prior `cutoff_date`, append new candidates, and re-run `sync_derived.py`, `verify_citations.py`, and `review_lint.py`. Mark any unconcluded `end_year` (`final_year_complete: false`) as incomplete in metadata and prose.

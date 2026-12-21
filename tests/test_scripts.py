@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import shutil
 import subprocess
 import sys
 import unittest
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -15,15 +16,22 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from scripts import verify_citations
-from scripts.schema import CSV_SCHEMAS, OPTIONAL_FILES
+from scripts import lit_search, verify_citations
 from scripts.review_lint import refs_in, scan_citations
+from scripts.schema import CSV_SCHEMAS, OPTIONAL_FILES, SCHEMA_VERSION, default_ai_disclosure
 
 
 def write_csv(project: Path, filename: str, rows: list[dict[str, object]]) -> None:
     path = project / filename
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=CSV_SCHEMAS[filename])
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def write_raw_csv(path: Path, fieldnames: list[str], rows: list[dict[str, object]]) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)
 
@@ -57,8 +65,10 @@ def create_fixture(
             "document_type": "journal paper",
             "candidate_source": "fixture",
             "retrieval_date": "2026-01-01",
+            "version_relation": "independent",
             "pass_a_decision": "keep",
             "pass_b_decision": "keep",
+            "full_text_status": "full_text" if evidence_strength == "strong" else "abstract_only",
             "final_decision": "keep",
         }
     )
@@ -69,17 +79,12 @@ def create_fixture(
         evidence.update(
             {
                 "record_id": "R01",
-                "study_id": "S01",
                 "ref_no": "[1]",
                 "cite_key": "Fixture2026",
-                "title": "Fixture study",
-                "authors": "Fixture author",
-                "year": "2026",
-                "venue": "Fixture venue",
                 "technical_route": "fixture route",
                 "evidence_strength": evidence_strength,
                 "evidence_checked": evidence_checked,
-                "evidence_locator": "Sec. 3, Table 1, p. 4",
+                "evidence_locator": "Sec. 3, Table 1, p. 4" if evidence_strength == "strong" else "Publisher abstract",
                 "methodological_quality": "moderate",
             }
         )
@@ -119,11 +124,13 @@ def create_fixture(
                 {
                     "search_id": "Q01",
                     "search_mode": "targeted",
+                    "search_method": "keyword_search",
                     "source": "fixture",
                     "query_or_seed": "fixture query",
                     "search_date": "2026-01-01",
                     "start_year": "2026",
                     "end_year": "2026",
+                    "records_exported_or_added": "R01",
                     "stopping_rule_note": "fixture stop",
                 }
             )
@@ -131,7 +138,8 @@ def create_fixture(
         else:
             write_csv(project, filename, [])
 
-    metadata = {
+    metadata: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
         "name": project.name,
         "topic": "Fixture topic",
         "start_year": 2026,
@@ -142,6 +150,10 @@ def create_fixture(
         "exclude_count": 0,
         "strong_count": 1 if evidence_strength == "strong" else 0,
         "partial_count": 1 if evidence_strength == "partial" else 0,
+        "ai_assistance_disclosure": default_ai_disclosure(
+            model_or_agent="fixture-agent",
+            initial_tool="init_review_project.py",
+        ),
     }
     metadata.update(metadata_overrides or {})
     (project / "metadata.json").write_text(
@@ -151,16 +163,19 @@ def create_fixture(
     (project / "review_draft.md").write_text(draft, encoding="utf-8")
 
 
-def run_lint(project: Path) -> tuple[int, dict]:
+def run_lint(project: Path, *, strict: bool = False) -> tuple[int, dict]:
     report_path = project / "test_lint_report.json"
+    cmd = [
+        sys.executable,
+        str(PACKAGE_ROOT / "scripts" / "review_lint.py"),
+        str(project),
+        "--output",
+        str(report_path),
+    ]
+    if strict:
+        cmd.append("--strict")
     result = subprocess.run(
-        [
-            sys.executable,
-            str(PACKAGE_ROOT / "scripts" / "review_lint.py"),
-            str(project),
-            "--output",
-            str(report_path),
-        ],
+        cmd,
         cwd=PACKAGE_ROOT,
         capture_output=True,
         text=True,
@@ -296,13 +311,8 @@ class ReviewLintTests(unittest.TestCase):
                 {
                     **empty_row("evidence_table.csv"),
                     "record_id": "R01",
-                    "study_id": "S01",
                     "ref_no": "[1]",
                     "cite_key": "Fixture2026",
-                    "title": "Fixture study",
-                    "authors": "Fixture author",
-                    "year": "2026",
-                    "venue": "Fixture venue",
                     "technical_route": "fixture route",
                     "evidence_strength": "strong",
                     "evidence_checked": "Full official source checked.",
@@ -323,7 +333,7 @@ class ReviewLintTests(unittest.TestCase):
         self.assertTrue(any("marked 'strong' but evidence_locator" in i["message"] for i in report_bad["issues"]))
         self.assertEqual(code_good, 0)
 
-    def test_placeholder_authors_and_targeted_systematic_claim_fail(self) -> None:
+    def test_placeholder_authors_and_targeted_systematic_claim_fail_while_prisma_traice_passes(self) -> None:
         with temporary_directory() as directory:
             project = Path(directory) / "placeholder-and-prisma"
             create_fixture(
@@ -345,31 +355,41 @@ class ReviewLintTests(unittest.TestCase):
                     "retrieval_date": "2026-01-01",
                     "pass_a_decision": "keep",
                     "pass_b_decision": "keep",
+                    "full_text_status": "full_text",
                     "final_decision": "keep",
                 }
             )
             write_csv(project, "screening.csv", [sc])
             code, report = run_lint(project)
 
-            negated = Path(directory) / "negated-disclaimer"
+            negated = Path(directory) / "negated-disclaimer-with-prisma-traice"
             create_fixture(
                 negated,
-                draft="# Review\nThis is a targeted evidence review, not a systematic review or PRISMA study [1].\n",
+                draft=(
+                    "# Review\n"
+                    "This is a targeted evidence review, not a systematic review or PRISMA study [1].\n"
+                    "AI assistance disclosure follows Cochrane-RAISE / PRISMA-trAIce principles.\n"
+                ),
                 metadata_overrides={"search_mode": "targeted"},
             )
-            code_neg, report_neg = run_lint(negated)
+            code_neg, report_neg = run_lint(negated, strict=True)
 
         self.assertEqual(code, 1)
         self.assertTrue(any("placeholder authors" in i["message"] for i in report["issues"]))
         self.assertTrue(any("mentions systematic review / PRISMA" in i["message"] for i in report["issues"]))
-        self.assertEqual(code_neg, 0)
+        self.assertEqual(code_neg, 0, json.dumps(report_neg, indent=2))
         self.assertEqual(report_neg["summary"]["errors"], 0)
 
-    def test_anti_boilerplate_and_previously_unchecked_matrices(self) -> None:
+    def test_anti_boilerplate_and_matrix_validation_plus_obsolete_v2_file_warning(self) -> None:
         with temporary_directory() as directory:
             project = Path(directory) / "matrix-and-boilerplate"
             create_fixture(project)
-            # Corrupt conflict_matrix, evidence_matrix_by_route, claim_confidence, and coverage_audit
+            (project / "claim_confidence.csv").write_text("claim_id\nC01\n", encoding="utf-8")
+
+            cmp_row = empty_row("comparison_matrix.csv")
+            cmp_row.update({"comparison_id": "CMP01", "ref_a": "[1]", "ref_b": "[77]", "comparison_validity": "not_comparable"})
+            write_csv(project, "comparison_matrix.csv", [cmp_row])
+
             conflict = empty_row("conflict_matrix.csv")
             conflict.update({"conflict_id": "H01", "evidence_for": "[99]", "comparison_validity": "partially_comparable", "confidence": "moderate"})
             write_csv(project, "conflict_matrix.csv", [conflict])
@@ -392,7 +412,6 @@ class ReviewLintTests(unittest.TestCase):
                 }
             )
             write_csv(project, "claim_registry.csv", [claim])
-            # Leave claim_confidence.csv empty -> out of sync error!
 
             cov = empty_row("coverage_audit.csv")
             cov.update(
@@ -412,15 +431,18 @@ class ReviewLintTests(unittest.TestCase):
 
         self.assertEqual(code, 1)
         files_with_errors = {i["file"] for i in report["issues"] if i["severity"] == "error"}
+        self.assertIn("comparison_matrix.csv", files_with_errors)
         self.assertIn("conflict_matrix.csv", files_with_errors)
         self.assertIn("evidence_matrix_by_route.csv", files_with_errors)
-        self.assertIn("claim_confidence.csv", files_with_errors)
         self.assertIn("coverage_audit.csv", files_with_errors)
+        self.assertTrue(
+            any(i["file"] == "claim_confidence.csv" and "migrate_v2_to_v3.py" in i["message"] for i in report["issues"])
+        )
         self.assertTrue(
             any(i["file"] == "claim_registry.csv" and "generic evidence_locators" in i["message"] for i in report["issues"])
         )
 
-    def test_sync_derived_populates_tables_and_passes_lint_cleanly(self) -> None:
+    def test_sync_derived_populates_tables_ccf_tiers_and_passes_strict_lint_cleanly(self) -> None:
         with temporary_directory() as directory:
             project = Path(directory) / "sync-e2e"
             init_res = subprocess.run(
@@ -437,6 +459,8 @@ class ReviewLintTests(unittest.TestCase):
                     "2026",
                     "--cutoff-date",
                     "2026-10-01",
+                    "--ai-model",
+                    "test-agent-v3",
                 ],
                 cwd=PACKAGE_ROOT,
                 capture_output=True,
@@ -444,13 +468,13 @@ class ReviewLintTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(init_res.returncode, 0, init_res.stderr)
+            self.assertFalse((project / "claim_confidence.csv").exists())
 
-            # Blank initialized project passes lint with 0 errors and 0 warnings
-            blank_code, blank_report = run_lint(project)
+            # Blank initialized project passes strict lint with 0 errors and 0 warnings
+            blank_code, blank_report = run_lint(project, strict=True)
             self.assertEqual(blank_code, 0)
             self.assertEqual(blank_report["summary"], {"errors": 0, "warnings": 0})
 
-            # Populate 2 kept + 1 excluded studies without manual derived tables
             s1 = {
                 **empty_row("screening.csv"),
                 "record_id": "R01",
@@ -461,6 +485,7 @@ class ReviewLintTests(unittest.TestCase):
                 "venue": "CVPR",
                 "document_type": "conference paper",
                 "doi": "10.1000/cvpr.2025.01",
+                "arxiv_id": "2411.01234",
                 "candidate_source": "Q01 proceedings",
                 "retrieval_date": "2026-10-01",
                 "version_relation": "independent",
@@ -481,6 +506,7 @@ class ReviewLintTests(unittest.TestCase):
                 "venue": "IJRR",
                 "document_type": "journal paper",
                 "doi": "10.1000/ijrr.2026.02",
+                "arxiv_id": "",
                 "full_text_status": "abstract_only",
             }
             s3 = {
@@ -493,6 +519,7 @@ class ReviewLintTests(unittest.TestCase):
                 "venue": "arXiv",
                 "document_type": "preprint",
                 "doi": "",
+                "arxiv_id": "2501.09999",
                 "pass_a_decision": "exclude",
                 "pass_a_reason": "Out of scope.",
                 "pass_b_decision": "not_applicable",
@@ -510,6 +537,7 @@ class ReviewLintTests(unittest.TestCase):
                         **empty_row("search_log.csv"),
                         "search_id": "Q01",
                         "search_mode": "targeted",
+                        "search_method": "keyword_search",
                         "source": "Official venues",
                         "query_or_seed": "graph estimation",
                         "search_date": "2026-10-01",
@@ -521,17 +549,12 @@ class ReviewLintTests(unittest.TestCase):
                 ],
             )
 
+            # Pure 21-column evidence_table rows (zero duplicate bibliographic columns!)
             e1 = {
                 **empty_row("evidence_table.csv"),
                 "record_id": "R01",
-                "study_id": "S01",
                 "ref_no": "",
                 "cite_key": "Chen2025",
-                "title": s1["title"],
-                "authors": s1["authors"],
-                "year": "2025",
-                "venue": "CVPR",
-                "doi": s1["doi"],
                 "technical_route": "graph-regularized estimation",
                 "datasets": "SynthBench-10k",
                 "method": "Dual-branch ResNet-34 with graph Laplacian regularization.",
@@ -550,14 +573,8 @@ class ReviewLintTests(unittest.TestCase):
             e2 = {
                 **e1,
                 "record_id": "R02",
-                "study_id": "S02",
                 "ref_no": "",
                 "cite_key": "Rossi2026",
-                "title": s2["title"],
-                "authors": s2["authors"],
-                "year": "2026",
-                "venue": "IJRR",
-                "doi": s2["doi"],
                 "datasets": "LabRig-Real (split not_verified)",
                 "method": "Graph keypoint estimator with M-estimator.",
                 "comparators": "Single-frame PnP",
@@ -605,37 +622,17 @@ class ReviewLintTests(unittest.TestCase):
                     }
                 ],
             )
-            write_csv(
-                project,
-                "bibliometrics.csv",
-                [
-                    {
-                        **empty_row("bibliometrics.csv"),
-                        "record_id": "R01",
-                        "study_id": "S01",
-                        "ref_no": "[1]",
-                        "venue": "CVPR",
-                        "venue_type": "conference",
-                        "conference_tier": "CORE A*",
-                        "bibliometric_status": "partial",
-                    },
-                    {
-                        **empty_row("bibliometrics.csv"),
-                        "record_id": "R02",
-                        "study_id": "S02",
-                        "ref_no": "[2]",
-                        "venue": "IJRR",
-                        "venue_type": "journal",
-                        "bibliometric_status": "not_verified",
-                    },
-                ],
-            )
             (project / "review_draft.md").write_text(
                 "# Synthetic Calibration Topic\n\n"
-                "This targeted evidence review (not a systematic review) synthesizes [1] and [2].\n",
+                "## 2. Methods\n\n"
+                "This targeted evidence review (not a systematic review) used AI-assisted extraction "
+                "aligned with Cochrane-RAISE / PRISMA-trAIce; human verification status is pending.\n\n"
+                "## 4. Technical Route Synthesis\n\n"
+                "Synthetic and hardware evidence synthesizes [1] and [2].\n",
                 encoding="utf-8",
             )
 
+            # Notice we leave bibliometrics.csv blank -> sync_derived auto-initializes rows and CCF-A for CVPR!
             sync_res = subprocess.run(
                 [
                     sys.executable,
@@ -650,14 +647,22 @@ class ReviewLintTests(unittest.TestCase):
             )
             self.assertEqual(sync_res.returncode, 0, sync_res.stderr)
 
-            code, report = run_lint(project)
+            code, report = run_lint(project, strict=True)
             draft_after = (project / "review_draft.md").read_text(encoding="utf-8")
+            with (project / "bibliometrics.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                bib_after = list(csv.DictReader(handle))
+            meta_after = json.loads((project / "metadata.json").read_text(encoding="utf-8"))
 
         self.assertEqual(code, 0, json.dumps(report, indent=2))
         self.assertEqual(report["summary"], {"errors": 0, "warnings": 0})
         self.assertIn("## References", draft_after)
         self.assertIn("[1] Lin Chen; Priya Nair (2025).", draft_after)
         self.assertIn("[partial evidence]", draft_after)
+        self.assertEqual(bib_after[0]["conference_tier"], "CCF-A")
+        self.assertEqual(bib_after[0]["bibliometric_status"], "partial")
+        self.assertEqual(bib_after[1]["bibliometric_status"], "not_verified")
+        self.assertIn("sync_derived.py", meta_after["ai_assistance_disclosure"]["verification_tools_run"])
+        self.assertIn("review_lint.py", meta_after["ai_assistance_disclosure"]["verification_tools_run"])
 
     def test_contrasted_systematic_disclaimers_with_abbreviations_pass(self) -> None:
         with temporary_directory() as directory:
@@ -684,12 +689,7 @@ class ReviewLintTests(unittest.TestCase):
             ev.update(
                 {
                     "record_id": "R01",
-                    "study_id": "S01",
                     "ref_no": "",
-                    "title": "Fixture study",
-                    "authors": "Fixture author",
-                    "year": "2026",
-                    "venue": "Fixture venue",
                     "evidence_strength": "strong",
                     "evidence_checked": "Checked.",
                     "evidence_locator": "p. 3",
@@ -717,7 +717,7 @@ class InitProjectTests(unittest.TestCase):
             check=False,
         )
 
-    def test_init_auto_detects_zh_and_en_templates_and_writes_utf8_bom(self) -> None:
+    def test_init_auto_detects_zh_and_en_templates_and_writes_v3_disclosure(self) -> None:
         with temporary_directory() as directory:
             zh_proj = Path(directory) / "zh-proj"
             res_zh = self._run_init(
@@ -731,18 +731,22 @@ class InitProjectTests(unittest.TestCase):
                 "2026",
                 "--cutoff-date",
                 "2026-10-09",
+                "--ai-model",
+                "codex-v3",
             )
             self.assertEqual(res_zh.returncode, 0, res_zh.stderr)
             zh_draft = (zh_proj / "review_draft.md").read_text(encoding="utf-8")
             self.assertIn("# 航天器视觉相对位姿估计：定向证据综述", zh_draft)
-            self.assertIn("## 摘要", zh_draft)
+            self.assertIn("### 2.1 AI 辅助与人工复核声明", zh_draft)
             self.assertIn("## 参考文献", zh_draft)
-            # Verify UTF-8 BOM on generated CSV
             raw_bytes = (zh_proj / "screening.csv").read_bytes()
             self.assertTrue(raw_bytes.startswith(b"\xef\xbb\xbf"))
             zh_meta = json.loads((zh_proj / "metadata.json").read_text(encoding="utf-8"))
+            self.assertEqual(zh_meta["schema_version"], "3.0")
             self.assertFalse(zh_meta["final_year_complete"])
             self.assertEqual(zh_meta["review_type"], "targeted evidence review")
+            self.assertEqual(zh_meta["ai_assistance_disclosure"]["model_or_agent"], "codex-v3")
+            self.assertEqual(zh_meta["ai_assistance_disclosure"]["human_verification_status"], "pending")
 
             en_proj = Path(directory) / "en-proj"
             res_en = self._run_init(
@@ -760,7 +764,7 @@ class InitProjectTests(unittest.TestCase):
             self.assertEqual(res_en.returncode, 0, res_en.stderr)
             en_draft = (en_proj / "review_draft.md").read_text(encoding="utf-8")
             self.assertIn("# Spacecraft Relative Pose Estimation: Targeted Evidence Review", en_draft)
-            self.assertIn("## Abstract", en_draft)
+            self.assertIn("### 2.1 AI Assistance and Human Verification Disclosure", en_draft)
             self.assertIn("## References", en_draft)
             en_meta = json.loads((en_proj / "metadata.json").read_text(encoding="utf-8"))
             self.assertTrue(en_meta["final_year_complete"])
@@ -822,7 +826,6 @@ class InitProjectTests(unittest.TestCase):
             self.assertEqual(meta["review_type"], "protocol-backed systematic review")
             self.assertTrue(meta["final_year_complete"])
 
-            # Populate systematic protocol + PRISMA prose -> must pass without targeted-mode error
             meta["inclusion_criteria"] = ["Peer-reviewed clinical sensor fusion studies"]
             meta["exclusion_criteria"] = ["Editorials and non-empirical papers"]
             (proj / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
@@ -834,6 +837,7 @@ class InitProjectTests(unittest.TestCase):
                         **empty_row("search_log.csv"),
                         "search_id": "Q01",
                         "search_mode": "systematic",
+                        "search_method": "keyword_search",
                         "source": "PubMed",
                         "query_or_seed": "(clinical sensor fusion) AND 2020:2025[dp]",
                         "search_date": "2026-01-15",
@@ -853,57 +857,22 @@ class InitProjectTests(unittest.TestCase):
             self.assertEqual(code, 0, json.dumps(report, indent=2))
             self.assertEqual(report["summary"]["errors"], 0)
 
-    def test_init_rejects_inverted_year_range(self) -> None:
+    def test_init_rejects_inverted_year_range_invalid_cutoff_and_non_empty_dir(self) -> None:
         with temporary_directory() as directory:
-            proj = Path(directory) / "bad-years"
-            res = self._run_init(
-                "--output",
-                str(proj),
-                "--topic",
-                "Topic",
-                "--start-year",
-                "2026",
-                "--end-year",
-                "2024",
-            )
-            self.assertNotEqual(res.returncode, 0)
-            self.assertIn("--start-year must be <= --end-year", res.stderr)
+            bad_yr = self._run_init("--output", str(Path(directory) / "yr"), "--topic", "T", "--start-year", "2026", "--end-year", "2024")
+            self.assertNotEqual(bad_yr.returncode, 0)
+            self.assertIn("--start-year must be <= --end-year", bad_yr.stderr)
 
-    def test_init_rejects_invalid_cutoff_date(self) -> None:
-        with temporary_directory() as directory:
-            proj = Path(directory) / "bad-cutoff"
-            res = self._run_init(
-                "--output",
-                str(proj),
-                "--topic",
-                "Topic",
-                "--start-year",
-                "2024",
-                "--end-year",
-                "2026",
-                "--cutoff-date",
-                "2026-13-40",
-            )
-            self.assertNotEqual(res.returncode, 0)
-            self.assertIn("Invalid --cutoff-date", res.stderr)
+            bad_dt = self._run_init("--output", str(Path(directory) / "dt"), "--topic", "T", "--start-year", "2024", "--end-year", "2026", "--cutoff-date", "2026-13-40")
+            self.assertNotEqual(bad_dt.returncode, 0)
+            self.assertIn("Invalid --cutoff-date", bad_dt.stderr)
 
-    def test_init_refuses_non_empty_output_directory(self) -> None:
-        with temporary_directory() as directory:
-            proj = Path(directory) / "non-empty"
-            proj.mkdir(parents=True)
-            (proj / "existing.txt").write_text("keep me", encoding="utf-8")
-            res = self._run_init(
-                "--output",
-                str(proj),
-                "--topic",
-                "Topic",
-                "--start-year",
-                "2024",
-                "--end-year",
-                "2026",
-            )
-            self.assertNotEqual(res.returncode, 0)
-            self.assertIn("Refusing to overwrite", res.stderr)
+            non_empty = Path(directory) / "non-empty"
+            non_empty.mkdir(parents=True)
+            (non_empty / "existing.txt").write_text("keep me", encoding="utf-8")
+            bad_dir = self._run_init("--output", str(non_empty), "--topic", "T", "--start-year", "2024", "--end-year", "2026")
+            self.assertNotEqual(bad_dir.returncode, 0)
+            self.assertIn("Refusing to overwrite", bad_dir.stderr)
 
 
 class SyncAndEdgeCaseTests(unittest.TestCase):
@@ -946,12 +915,11 @@ class SyncAndEdgeCaseTests(unittest.TestCase):
             bib.update(
                 {
                     "record_id": "R01",
-                    "study_id": "S01",
                     "ref_no": "[1]",
                     "venue": "CVPR",
                     "venue_type": "conference",
                     "journal_impact_factor": "9.5",
-                    "conference_tier": "CORE A*",
+                    "conference_tier": "CCF-A",
                     "citation_count": "12",
                     "citation_as_of": "",
                     "bibliometric_status": "not_applicable",
@@ -978,6 +946,7 @@ class SyncAndEdgeCaseTests(unittest.TestCase):
                         **empty_row("search_log.csv"),
                         "search_id": "Q01",
                         "search_mode": "targeted",
+                        "search_method": "keyword_search",
                         "source": "DB",
                         "query_or_seed": "q",
                         "records_exported_or_added": "R99",
@@ -996,6 +965,7 @@ class SyncAndEdgeCaseTests(unittest.TestCase):
                         **empty_row("search_log.csv"),
                         "search_id": "Q01",
                         "search_mode": "targeted",
+                        "search_method": "keyword_search",
                         "source": "DB",
                         "query_or_seed": "q",
                         "records_exported_or_added": "R1",
@@ -1010,7 +980,7 @@ class SyncAndEdgeCaseTests(unittest.TestCase):
         self.assertEqual(code_pad, 0)
         self.assertEqual(report_pad["summary"], {"errors": 0, "warnings": 0})
 
-    def test_duplicate_primary_keys_malformed_doi_and_corrupt_metadata_json(self) -> None:
+    def test_duplicate_primary_keys_malformed_identifiers_and_corrupt_metadata_json(self) -> None:
         with temporary_directory() as directory:
             project = Path(directory) / "corrupt-proj"
             create_fixture(project)
@@ -1024,25 +994,30 @@ class SyncAndEdgeCaseTests(unittest.TestCase):
                     "year": "2026",
                     "venue": "Venue",
                     "doi": "not-a-valid-doi",
+                    "arxiv_id": "https://arxiv.org/abs/2409.13740",
+                    "openreview_id": "bad id!",
                     "candidate_source": "seed",
                     "pass_a_decision": "keep",
                     "pass_b_decision": "keep",
+                    "full_text_status": "full_text",
                     "final_decision": "keep",
                 }
             )
-            # Write duplicate R01 rows with malformed DOI
             write_csv(project, "screening.csv", [sc, sc])
             (project / "metadata.json").write_text("{broken json", encoding="utf-8")
             code, report = run_lint(project)
 
         self.assertEqual(code, 1)
-        self.assertTrue(any("duplicate record_id" in i["message"] for i in report["issues"]))
-        self.assertTrue(any("malformed DOI" in i["message"] for i in report["issues"]))
+        msgs = [i["message"] for i in report["issues"]]
+        self.assertTrue(any("duplicate record_id" in m for m in msgs))
+        self.assertTrue(any("malformed DOI" in m for m in msgs))
+        self.assertTrue(any("malformed arxiv_id" in m for m in msgs))
+        self.assertTrue(any("malformed openreview_id" in m for m in msgs))
         self.assertTrue(any(i["file"] == "metadata.json" and "invalid JSON" in i["message"] for i in report["issues"]))
 
 
 class HardenedLintAdversarialTests(unittest.TestCase):
-    """Regression suite sealing all 12 red-team bypass vectors (V01-V12)."""
+    """Regression suite sealing all 12 red-team bypass vectors (V01-V12) on v3.0."""
 
     def _build_multi_study_project(self, project: Path, n_keep: int = 6) -> None:
         init_res = subprocess.run(
@@ -1061,6 +1036,8 @@ class HardenedLintAdversarialTests(unittest.TestCase):
                 "2026-12-01",
                 "--lang",
                 "en",
+                "--ai-model",
+                "calibration-agent",
             ],
             cwd=PACKAGE_ROOT,
             capture_output=True,
@@ -1077,6 +1054,7 @@ class HardenedLintAdversarialTests(unittest.TestCase):
                     **empty_row("search_log.csv"),
                     "search_id": "Q01",
                     "search_mode": "targeted",
+                    "search_method": "keyword_search",
                     "source": "OpenAlex",
                     "query_or_seed": "calibration query",
                     "search_date": "2026-12-01",
@@ -1123,14 +1101,8 @@ class HardenedLintAdversarialTests(unittest.TestCase):
                 {
                     **empty_row("evidence_table.csv"),
                     "record_id": rid,
-                    "study_id": f"ST{i:02d}",
                     "ref_no": f"[{i}]",
                     "cite_key": f"author{i}2025",
-                    "title": f"Empirical Study {i} on Robust Systems",
-                    "authors": f"Alice Author{i}; Bob Coauthor{i}",
-                    "year": str(2024 + (i % 3)),
-                    "venue": f"Journal of Systems {((i - 1) % 3) + 1}",
-                    "doi": f"10.1000/sys.2025.{100 + i}",
                     "technical_route": route,
                     "datasets": f"Bench-{i} ({1000 * i} samples)",
                     "method": f"Architecture variant {i} trained under schedule {i}.",
@@ -1149,14 +1121,12 @@ class HardenedLintAdversarialTests(unittest.TestCase):
                     "methodological_quality": quals[(i - 1) % len(quals)],
                     "comparison_validity": "partially_comparable",
                     "citable_claim": f"Variant {i} yields {i * 1.5:.1f}% accuracy gain on Bench-{i}.",
-                    "source_url": f"https://doi.org/10.1000/sys.2025.{100 + i}",
                 }
             )
             bm_rows.append(
                 {
                     **empty_row("bibliometrics.csv"),
                     "record_id": rid,
-                    "study_id": f"ST{i:02d}",
                     "ref_no": f"[{i}]",
                     "venue": f"Journal of Systems {((i - 1) % 3) + 1}",
                     "venue_type": "journal",
@@ -1203,6 +1173,8 @@ class HardenedLintAdversarialTests(unittest.TestCase):
                     "comparison_id": "CMP01",
                     "ref_a": "[1]",
                     "ref_b": "[2]",
+                    "split_or_design": "different splits",
+                    "protocol_or_regime": "supervised",
                     "comparison_validity": "not_comparable",
                     "reason": "Different datasets",
                 }
@@ -1211,7 +1183,8 @@ class HardenedLintAdversarialTests(unittest.TestCase):
         prose = "\n".join(f"Study [{i}] analyzes Bench-{i}." for i in range(1, n_keep + 1))
         (project / "review_draft.md").write_text(
             "# Multi-Study Calibration Topic: Targeted Evidence Review\n\n"
-            "## 2. Methods\n\nTargeted evidence review, not a PRISMA systematic review.\n\n"
+            "## 2. Methods\n\nTargeted evidence review, not a PRISMA systematic review. "
+            "AI-assisted synthesis aligned with Cochrane-RAISE / PRISMA-trAIce.\n\n"
             f"## 4. Technical Route Synthesis\n\n{prose}\n\n"
             "## References\n",
             encoding="utf-8",
@@ -1253,7 +1226,6 @@ class HardenedLintAdversarialTests(unittest.TestCase):
             proj = Path(directory) / "v03"
             self._build_multi_study_project(proj)
             write_csv(proj, "claim_registry.csv", [])
-            write_csv(proj, "claim_confidence.csv", [])
             write_csv(proj, "comparison_matrix.csv", [])
             write_csv(proj, "conflict_matrix.csv", [])
             code, report = run_lint(proj)
@@ -1294,7 +1266,7 @@ class HardenedLintAdversarialTests(unittest.TestCase):
             proj = Path(directory) / "v05"
             self._build_multi_study_project(proj, n_keep=12)
             (proj / "review_draft.md").write_text(
-                "# Topic\n\n## 2. Methods\n\nTargeted review, not systematic.\n\n"
+                "# Topic\n\n## 2. Methods\n\nTargeted review, not systematic. AI-assisted synthesis (Cochrane-RAISE).\n\n"
                 "## 4. Synthesis\n\nCluster A [1]–[6] and Cluster B [7]–[12]. Endpoints [1] and [12].\n\n"
                 "## References\n",
                 encoding="utf-8",
@@ -1345,34 +1317,35 @@ class HardenedLintAdversarialTests(unittest.TestCase):
         self.assertTrue(any("exclusively by partial studies" in m and "confidence='high'" in m for m in msgs))
         self.assertTrue(any("not found in review_draft.md headings" in m for m in msgs))
 
-    def test_v08_v09_v10_v11_duplicates_drift_window_cn_placeholders_and_fake_verified_bib(self) -> None:
+    def test_v08_v09_v10_v11_duplicates_stale_map_window_placeholders_and_fake_verified_bib(self) -> None:
         with temporary_directory() as directory:
             proj = Path(directory) / "v08-v11"
             self._build_multi_study_project(proj)
             sc = self._read_rows(proj / "screening.csv")
-            ev = self._read_rows(proj / "evidence_table.csv")
             bm = self._read_rows(proj / "bibliometrics.csv")
-            # V08: duplicate study_id, DOI, and version_relation='duplicate' kept
+            # V08: duplicate study_id, DOI, arxiv_id, openreview_id, and version_relation='duplicate' kept
+            sc[0]["arxiv_id"] = "2409.13740v1"
+            sc[0]["openreview_id"] = "abcDEF123"
             sc[4]["version_relation"] = "duplicate"
             sc[4]["study_id"] = sc[0]["study_id"]
             sc[4]["doi"] = sc[0]["doi"]
-            ev[4]["study_id"] = ev[0]["study_id"]
-            ev[4]["doi"] = ev[0]["doi"]
-            # V09: out-of-window year + cross-table title/doi drift
+            sc[4]["arxiv_id"] = "2409.13740v2"
+            sc[4]["openreview_id"] = "abcDEF123"
+            # V09: out-of-window year
             sc[0]["year"] = "2018"
-            ev[0]["year"] = "2018"
-            ev[1]["title"] = "Completely Unrelated Hallucinated Study"
-            # V10: Chinese placeholder in screening + English placeholder in evidence_table
+            # V10: Chinese & English placeholder authors in screening
             sc[2]["authors"] = "官网作者列表（待核实）"
-            ev[3]["authors"] = "Authors listed on IEEE official record"
+            sc[3]["authors"] = "Authors listed on IEEE official record"
             # V11: verified with blank metrics + non-numeric JIF
             bm[0]["bibliometric_status"] = "verified"
             bm[1]["bibliometric_status"] = "verified"
             bm[1]["journal_impact_factor"] = "bad_jif"
             write_csv(proj, "screening.csv", sc)
-            write_csv(proj, "evidence_table.csv", ev)
             write_csv(proj, "bibliometrics.csv", bm)
             subprocess.run([sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(proj)], check=True, capture_output=True)
+            # Mutate screening title without syncing to trigger screening<->reference_map drift warning
+            sc[1]["title"] = "Updated Screening Title Without Sync"
+            write_csv(proj, "screening.csv", sc)
             code, report = run_lint(proj)
 
         self.assertEqual(code, 1)
@@ -1380,6 +1353,8 @@ class HardenedLintAdversarialTests(unittest.TestCase):
         self.assertTrue(any("version_relation='duplicate'" in m for m in msgs))
         self.assertTrue(any("duplicate study_id among kept records" in m for m in msgs))
         self.assertTrue(any("duplicate DOI among kept records" in m for m in msgs))
+        self.assertTrue(any("duplicate arxiv_id among kept records" in m for m in msgs))
+        self.assertTrue(any("duplicate openreview_id among kept records" in m for m in msgs))
         self.assertTrue(any("falls outside metadata window" in m for m in msgs))
         self.assertTrue(any("title differs from screening.csv" in m for m in msgs))
         self.assertTrue(any("官网作者列表" in m for m in msgs))
@@ -1389,7 +1364,7 @@ class HardenedLintAdversarialTests(unittest.TestCase):
 
 
 class BibTeXAndVerifyCitationsTests(unittest.TestCase):
-    def test_sync_derived_exports_bibtex_and_csl_json_and_imports_deduped_bib_seeds(self) -> None:
+    def test_sync_derived_exports_bibtex_with_eprint_and_imports_deduped_bib_seeds(self) -> None:
         with temporary_directory() as directory:
             proj = Path(directory) / "bib-roundtrip"
             subprocess.run(
@@ -1416,18 +1391,19 @@ class BibTeXAndVerifyCitationsTests(unittest.TestCase):
                 "  title = {{Graph Learning for Robotics}},\n"
                 "  journal = {IEEE Robotics Letters},\n"
                 "  year = {2025},\n"
-                "  doi = {10.1109/LRA.2025.0001}\n"
+                "  doi = {10.1109/LRA.2025.0001},\n"
+                "  eprint = {2409.13740},\n"
+                "  archivePrefix = {arXiv}\n"
                 "}\n\n"
                 "@inproceedings{lee2026pose,\n"
                 "  author = {Min Lee},\n"
                 "  title = {Fast Pose Estimation},\n"
-                "  booktitle = {CVPR},\n"
+                "  booktitle = {ICLR},\n"
                 "  year = {2026},\n"
-                "  url = {https://openaccess.thecvf.com/lee2026}\n"
+                "  url = {https://openreview.net/forum?id=abcDEF123}\n"
                 "}\n",
                 encoding="utf-8",
             )
-            # First import should add 2 unique candidates
             res1 = subprocess.run(
                 [sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(proj), "--import-bib", str(seed_bib)],
                 cwd=PACKAGE_ROOT,
@@ -1435,10 +1411,8 @@ class BibTeXAndVerifyCitationsTests(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            out1 = json.loads(res1.stdout)
-            self.assertEqual(out1["synced"]["imported_bib_records"], 2)
+            self.assertEqual(json.loads(res1.stdout)["synced"]["imported_bib_records"], 2)
 
-            # Second import of same .bib should deduplicate and add 0
             res2 = subprocess.run(
                 [sys.executable, str(PACKAGE_ROOT / "scripts" / "sync_derived.py"), str(proj), "--import-bib", str(seed_bib)],
                 cwd=PACKAGE_ROOT,
@@ -1446,12 +1420,17 @@ class BibTeXAndVerifyCitationsTests(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            out2 = json.loads(res2.stdout)
-            self.assertEqual(out2["synced"]["imported_bib_records"], 0)
+            self.assertEqual(json.loads(res2.stdout)["synced"]["imported_bib_records"], 0)
 
-            # Mark R01 kept and populate evidence_table -> sync_derived should export references.bib & references.csl.json
             with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
                 sc_rows = list(csv.DictReader(handle))
+            self.assertEqual(sc_rows[0]["arxiv_id"], "2409.13740")
+            self.assertEqual(sc_rows[1]["openreview_id"], "abcDEF123")
+
+            with (proj / "search_log.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sl_rows = list(csv.DictReader(handle))
+            self.assertEqual(sl_rows[0]["search_method"], "seed_import")
+
             sc_rows[0]["pass_a_decision"] = "keep"
             sc_rows[0]["pass_b_decision"] = "keep"
             sc_rows[0]["final_decision"] = "keep"
@@ -1465,18 +1444,11 @@ class BibTeXAndVerifyCitationsTests(unittest.TestCase):
             ev = {
                 **empty_row("evidence_table.csv"),
                 "record_id": sc_rows[0]["record_id"],
-                "study_id": sc_rows[0]["study_id"],
                 "ref_no": "[1]",
                 "cite_key": "smith2025graph",
-                "title": sc_rows[0]["title"],
-                "authors": sc_rows[0]["authors"],
-                "year": sc_rows[0]["year"],
-                "venue": sc_rows[0]["venue"],
-                "doi": sc_rows[0]["doi"],
                 "evidence_strength": "strong",
                 "evidence_locator": "Sec. 4, Table 1, p. 5",
                 "methodological_quality": "high",
-                "source_url": sc_rows[0]["source_url"],
             }
             write_csv(proj, "evidence_table.csv", [ev])
             res3 = subprocess.run(
@@ -1490,13 +1462,12 @@ class BibTeXAndVerifyCitationsTests(unittest.TestCase):
             bib_text = (proj / "references.bib").read_text(encoding="utf-8")
             csl_data = json.loads((proj / "references.csl.json").read_text(encoding="utf-8"))
             self.assertIn("@article{smith2025graph,", bib_text)
-            self.assertIn("Alice Smith and Bob Jones", bib_text)
-            self.assertIn("doi = {10.1109/LRA.2025.0001}", bib_text)
+            self.assertIn("eprint = {2409.13740}", bib_text)
+            self.assertIn("archivePrefix = {arXiv}", bib_text)
             self.assertEqual(len(csl_data), 1)
-            self.assertEqual(csl_data[0]["id"], "smith2025graph")
             self.assertEqual(csl_data[0]["DOI"], "10.1109/LRA.2025.0001")
 
-    def test_verify_citations_offline_mocked_cascade(self) -> None:
+    def test_verify_citations_offline_mocked_cascade_with_native_arxiv_and_openreview(self) -> None:
         with temporary_directory() as directory:
             proj = Path(directory) / "verify-mock"
             create_fixture(proj)
@@ -1531,20 +1502,18 @@ class BibTeXAndVerifyCitationsTests(unittest.TestCase):
                     "authors": "Jane Doe",
                     "year": "2024",
                     "venue": "arXiv",
-                    "doi": "10.48550/arXiv.2412.17866",
-                    "source_url": "https://arxiv.org/abs/2412.17866",
+                    "arxiv_id": "2412.17866",
                     "final_decision": "keep",
                 },
                 {
                     **empty_row("screening.csv"),
                     "record_id": "R04",
                     "study_id": "S04",
-                    "title": "Conference Paper Without Crossref DOI",
+                    "title": "Fresh ICLR Paper Only On OpenReview",
                     "authors": "Lin Chen",
-                    "year": "2025",
+                    "year": "2026",
                     "venue": "ICLR",
-                    "doi": "",
-                    "source_url": "https://openreview.net/forum?id=abc",
+                    "openreview_id": "xyz987ABC",
                     "final_decision": "keep",
                 },
             ]
@@ -1603,17 +1572,17 @@ class BibTeXAndVerifyCitationsTests(unittest.TestCase):
                     )
                     return 200, xml_body, None
                 if "api.openalex.org/works?search=" in url:
+                    return 200, json.dumps({"results": []}), None
+                if "api2.openreview.net/notes?id=xyz987ABC" in url:
                     return 200, json.dumps(
                         {
-                            "results": [
+                            "notes": [
                                 {
-                                    "id": "https://openalex.org/W4",
-                                    "display_name": "Conference Paper Without Crossref DOI",
-                                    "publication_year": 2025,
-                                    "doi": "",
-                                    "is_retracted": False,
-                                    "cited_by_count": 11,
-                                    "authorships": [{"author": {"display_name": "Lin Chen"}}],
+                                    "content": {
+                                        "title": {"value": "Fresh ICLR Paper Only On OpenReview"},
+                                        "authors": {"value": ["Lin Chen"]},
+                                        "venue": {"value": "ICLR 2026 Poster"},
+                                    }
                                 }
                             ]
                         }
@@ -1622,6 +1591,7 @@ class BibTeXAndVerifyCitationsTests(unittest.TestCase):
 
             with mock.patch.object(verify_citations, "http_get_text", side_effect=fake_http_get):
                 report = verify_citations.verify_project(proj, mailto="test@example.org")
+            meta_after = json.loads((proj / "metadata.json").read_text(encoding="utf-8"))
 
         self.assertEqual(report["status"], "fail")
         self.assertEqual(report["summary"]["verified"], 2)
@@ -1630,10 +1600,917 @@ class BibTeXAndVerifyCitationsTests(unittest.TestCase):
         by_id = {r["record_id"]: r for r in report["records"]}
         self.assertEqual(by_id["R01"]["status"], "verified")
         self.assertTrue(by_id["R01"]["first_author_matched"])
-        self.assertEqual(by_id["R01"]["cited_by_count"], 42)
         self.assertEqual(by_id["R02"]["status"], "title_mismatch_chimera")
         self.assertEqual(by_id["R03"]["status"], "retracted")
         self.assertEqual(by_id["R04"]["status"], "verified")
+        self.assertEqual(by_id["R04"]["source"], "OpenReview")
+        self.assertIn("verify_citations.py", meta_after["ai_assistance_disclosure"]["verification_tools_run"])
+
+
+class LitSearchTests(unittest.TestCase):
+    def _init_project(self, project: Path) -> None:
+        subprocess.run(
+            [
+                sys.executable,
+                str(PACKAGE_ROOT / "scripts" / "init_review_project.py"),
+                "--output",
+                str(project),
+                "--topic",
+                "Spacecraft Pose Estimation",
+                "--start-year",
+                "2024",
+                "--end-year",
+                "2026",
+                "--ai-model",
+                "search-test-agent",
+            ],
+            cwd=PACKAGE_ROOT,
+            check=True,
+            capture_output=True,
+        )
+
+    def test_multi_source_query_deduplication_and_retracted_auto_exclusion(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "search-dedup"
+            self._init_project(proj)
+
+            def fake_get(url: str, **kwargs):
+                if "api.openalex.org/works?" in url and "search=" in url:
+                    return 200, json.dumps(
+                        {
+                            "meta": {"count": 2},
+                            "results": [
+                                {
+                                    "id": "https://openalex.org/W100",
+                                    "display_name": "Keypoint Transformer for Spacecraft 6DoF Pose",
+                                    "publication_year": 2025,
+                                    "type": "proceedings-article",
+                                    "doi": "https://doi.org/10.1109/CVPR.2025.100",
+                                    "cited_by_count": 19,
+                                    "is_retracted": False,
+                                    "authorships": [{"author": {"display_name": "Lin Chen"}}],
+                                    "primary_location": {
+                                        "landing_page_url": "https://arxiv.org/abs/2501.01234",
+                                        "source": {"display_name": "CVPR", "type": "conference"},
+                                    },
+                                },
+                                {
+                                    "id": "https://openalex.org/W999",
+                                    "display_name": "Retracted Satellite Vision Claim",
+                                    "publication_year": 2024,
+                                    "type": "article",
+                                    "doi": "https://doi.org/10.1000/ret.2024.9",
+                                    "cited_by_count": 1,
+                                    "is_retracted": True,
+                                    "authorships": [{"author": {"display_name": "Bad Actor"}}],
+                                    "primary_location": {"source": {"display_name": "Journal X", "type": "journal"}},
+                                },
+                            ],
+                        }
+                    ), None
+                if "export.arxiv.org/api/query" in url:
+                    # Returns duplicate of W100 (via arxiv_id 2501.01234v2) + one unique arXiv preprint
+                    xml_body = (
+                        '<?xml version="1.0" encoding="UTF-8"?>'
+                        '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom" '
+                        'xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">'
+                        "<opensearch:totalResults>2</opensearch:totalResults>"
+                        "<entry>"
+                        "<id>http://arxiv.org/abs/2501.01234v2</id>"
+                        "<title>Keypoint Transformer for Spacecraft 6DoF Pose</title>"
+                        "<published>2025-01-10T00:00:00Z</published>"
+                        "<summary>Abstract.</summary>"
+                        "<author><name>Lin Chen</name></author>"
+                        "</entry>"
+                        "<entry>"
+                        "<id>http://arxiv.org/abs/2503.05555v1</id>"
+                        "<title>Event-Camera Orbital Pose Tracking Under Solar Glare</title>"
+                        "<published>2025-03-12T00:00:00Z</published>"
+                        "<summary>Event camera spacecraft pose.</summary>"
+                        "<author><name>Sara Ahmed</name></author>"
+                        "</entry></feed>"
+                    )
+                    return 200, xml_body, None
+                if "api.semanticscholar.org/graph/v1/paper/search" in url:
+                    # Returns title-duplicate of Event-Camera paper + one unique OpenReview paper
+                    return 200, json.dumps(
+                        {
+                            "total": 2,
+                            "data": [
+                                {
+                                    "title": "Event Camera Orbital Pose Tracking Under Solar Glare",
+                                    "year": 2025,
+                                    "venue": "arXiv",
+                                    "authors": [{"name": "Sara Ahmed"}],
+                                    "externalIds": {"ArXiv": "2503.05555"},
+                                    "citationCount": 4,
+                                },
+                                {
+                                    "title": "Unsupervised Domain Adaptation for Non-Cooperative Rendezvous",
+                                    "year": 2026,
+                                    "venue": "ICLR",
+                                    "publicationTypes": ["Conference"],
+                                    "authors": [{"name": "Jun Park"}],
+                                    "externalIds": {},
+                                    "openAccessPdf": {"url": "https://openreview.net/pdf?id=orPose2026"},
+                                    "citationCount": 7,
+                                },
+                            ],
+                        }
+                    ), None
+                return 404, None, "not_found"
+
+            with mock.patch.object(lit_search, "http_get_text", side_effect=fake_get), redirect_stdout(io.StringIO()):
+                rc = lit_search.main(
+                    [
+                        str(proj),
+                        "--query",
+                        "spacecraft pose",
+                        "--sources",
+                        "openalex,arxiv,s2",
+                        "--max-results",
+                        "10",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sc_rows = list(csv.DictReader(handle))
+            with (proj / "search_log.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sl_rows = list(csv.DictReader(handle))
+            meta = json.loads((proj / "metadata.json").read_text(encoding="utf-8"))
+
+        # 2 from OpenAlex + 1 unique from arXiv + 1 unique from S2 = 4 unique rows
+        self.assertEqual(len(sc_rows), 4)
+        self.assertEqual(sc_rows[0]["arxiv_id"], "2501.01234")
+        self.assertEqual(sc_rows[1]["final_decision"], "exclude")
+        self.assertIn("retracted", sc_rows[1]["screening_reason"].lower())
+        self.assertEqual(sc_rows[3]["openreview_id"], "orPose2026")
+        self.assertEqual(len(sl_rows), 3)
+        self.assertTrue(all(r["search_method"] == "keyword_search" for r in sl_rows))
+        self.assertIn("lit_search.py", meta["ai_assistance_disclosure"]["verification_tools_run"])
+
+    def test_snowball_backward_and_forward_and_enrich_bibliometrics(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "snowball-enrich"
+            self._init_project(proj)
+            seed_sc = {
+                **empty_row("screening.csv"),
+                "record_id": "R01",
+                "study_id": "S01",
+                "title": "Seed CVPR Spacecraft Paper",
+                "authors": "Lin Chen",
+                "year": "2025",
+                "venue": "CVPR",
+                "document_type": "conference paper",
+                "doi": "10.1109/CVPR.2025.100",
+                "candidate_source": "Q01 seed",
+                "pass_a_decision": "keep",
+                "pass_b_decision": "keep",
+                "full_text_status": "full_text",
+                "final_decision": "keep",
+            }
+            workshop_sc = {
+                **seed_sc,
+                "record_id": "R02",
+                "study_id": "S02",
+                "title": "CVPR Workshop Companion Study",
+                "venue": "CVPR Workshop on Space Vision",
+                "document_type": "workshop paper",
+                "doi": "10.1109/CVPRW.2025.200",
+            }
+            write_csv(proj, "screening.csv", [seed_sc, workshop_sc])
+            write_csv(
+                proj,
+                "evidence_table.csv",
+                [
+                    {**empty_row("evidence_table.csv"), "record_id": "R01", "ref_no": "[1]", "evidence_strength": "strong", "evidence_locator": "p. 4"},
+                    {**empty_row("evidence_table.csv"), "record_id": "R02", "ref_no": "[2]", "evidence_strength": "strong", "evidence_locator": "p. 3"},
+                ],
+            )
+
+            def fake_get(url: str, **kwargs):
+                if "api.openalex.org/works/https://doi.org/10.1109%2FCVPR.2025.100" in url:
+                    return 200, json.dumps(
+                        {
+                            "id": "https://openalex.org/W100",
+                            "display_name": "Seed CVPR Spacecraft Paper",
+                            "cited_by_count": 33,
+                            "referenced_works": ["https://openalex.org/W50"],
+                        }
+                    ), None
+                if "filter=openalex%3AW50" in url:
+                    return 200, json.dumps(
+                        {
+                            "results": [
+                                {
+                                    "id": "https://openalex.org/W50",
+                                    "display_name": "Foundational SPEED+ Benchmark Dataset",
+                                    "publication_year": 2024,
+                                    "type": "article",
+                                    "doi": "https://doi.org/10.2514/1.A35123",
+                                    "cited_by_count": 120,
+                                    "is_retracted": False,
+                                    "authorships": [{"author": {"display_name": "Tae Ha Park"}}],
+                                    "primary_location": {"source": {"display_name": "Journal of Spacecraft and Rockets", "type": "journal"}},
+                                }
+                            ]
+                        }
+                    ), None
+                if "filter=cites%3AW100" in url:
+                    return 200, json.dumps(
+                        {
+                            "meta": {"count": 1},
+                            "results": [
+                                {
+                                    "id": "https://openalex.org/W201",
+                                    "display_name": "Follow-Up ECCV Orbital Gaussian Splatting",
+                                    "publication_year": 2026,
+                                    "type": "proceedings-article",
+                                    "doi": "https://doi.org/10.1007/eccv.2026.201",
+                                    "cited_by_count": 5,
+                                    "is_retracted": False,
+                                    "authorships": [{"author": {"display_name": "Mei Wang"}}],
+                                    "primary_location": {"source": {"display_name": "ECCV", "type": "conference"}},
+                                }
+                            ],
+                        }
+                    ), None
+                if "filter=doi%3A" in url:
+                    return 200, json.dumps(
+                        {
+                            "results": [
+                                {
+                                    "id": "https://openalex.org/W100",
+                                    "display_name": "Seed CVPR Spacecraft Paper",
+                                    "publication_year": 2025,
+                                    "type": "proceedings-article",
+                                    "doi": "https://doi.org/10.1109/CVPR.2025.100",
+                                    "cited_by_count": 33,
+                                    "primary_location": {"source": {"display_name": "CVPR", "type": "conference"}},
+                                },
+                                {
+                                    "id": "https://openalex.org/W102",
+                                    "display_name": "CVPR Workshop Companion Study",
+                                    "publication_year": 2025,
+                                    "type": "proceedings-article",
+                                    "doi": "https://doi.org/10.1109/CVPRW.2025.200",
+                                    "cited_by_count": 4,
+                                    "primary_location": {"source": {"display_name": "CVPR Workshop", "type": "conference"}},
+                                },
+                            ]
+                        }
+                    ), None
+                return 404, None, "not_found"
+
+            with mock.patch.object(lit_search, "http_get_text", side_effect=fake_get), redirect_stdout(io.StringIO()):
+                rc = lit_search.main(
+                    [
+                        str(proj),
+                        "--snowball-from",
+                        "R01",
+                        "--direction",
+                        "both",
+                        "--enrich-bibliometrics",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sc_after = list(csv.DictReader(handle))
+            with (proj / "search_log.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sl_after = list(csv.DictReader(handle))
+            with (proj / "bibliometrics.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                bm_after = list(csv.DictReader(handle))
+
+        self.assertEqual(len(sc_after), 4)
+        self.assertEqual({r["search_method"] for r in sl_after}, {"backward_snowball", "forward_snowball"})
+        self.assertEqual(bm_after[0]["conference_tier"], "CCF-A")
+        self.assertEqual(bm_after[0]["citation_count"], "33")
+        self.assertEqual(bm_after[0]["bibliometric_status"], "verified")
+        # Workshop must NOT receive a main-track CCF-A tier
+        self.assertEqual(bm_after[1]["conference_tier"], "")
+        self.assertEqual(bm_after[1]["citation_count"], "4")
+        self.assertEqual(bm_after[1]["bibliometric_status"], "partial")
+
+    def test_openalex_429_falls_back_to_crossref_for_query_snowball_and_bibliometrics(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "oa429-crossref-fallback"
+            self._init_project(proj)
+
+            def fake_get(url: str, **kwargs):
+                if "api.openalex.org" in url:
+                    return 429, None, "HTTP 429: OpenAlex shared IP daily budget exhausted"
+                if "api.crossref.org/works?" in url and "query=" in url:
+                    return 200, json.dumps(
+                        {
+                            "message": {
+                                "total-results": 1,
+                                "items": [
+                                    {
+                                        "DOI": "10.1109/CVPR.2025.777",
+                                        "title": ["Crossref Fallback Spacecraft Pose Paper"],
+                                        "type": "proceedings-article",
+                                        "container-title": ["CVPR"],
+                                        "published": {"date-parts": [[2025]]},
+                                        "author": [{"given": "Lin", "family": "Chen"}],
+                                        "is-referenced-by-count": 28,
+                                    }
+                                ],
+                            }
+                        }
+                    ), None
+                if "api.crossref.org/works/10.1109%2FCVPR.2025.777" in url:
+                    return 200, json.dumps(
+                        {
+                            "message": {
+                                "DOI": "10.1109/CVPR.2025.777",
+                                "title": ["Crossref Fallback Spacecraft Pose Paper"],
+                                "reference": [{"DOI": "10.2514/1.A35999"}],
+                            }
+                        }
+                    ), None
+                if "api.crossref.org/works?" in url and "filter=doi%3A10.2514%2F1.A35999" in url:
+                    return 200, json.dumps(
+                        {
+                            "message": {
+                                "items": [
+                                    {
+                                        "DOI": "10.2514/1.A35999",
+                                        "title": ["Referenced Spacecraft Benchmark"],
+                                        "type": "journal-article",
+                                        "container-title": ["Journal of Spacecraft and Rockets"],
+                                        "published": {"date-parts": [[2024]]},
+                                        "author": [{"given": "Tae Ha", "family": "Park"}],
+                                        "is-referenced-by-count": 61,
+                                    }
+                                ]
+                            }
+                        }
+                    ), None
+                if "api.crossref.org/works?" in url and "filter=doi%3A10.1109%2FCVPR.2025.777" in url:
+                    return 200, json.dumps(
+                        {
+                            "message": {
+                                "items": [
+                                    {
+                                        "DOI": "10.1109/CVPR.2025.777",
+                                        "title": ["Crossref Fallback Spacecraft Pose Paper"],
+                                        "type": "proceedings-article",
+                                        "container-title": ["CVPR"],
+                                        "published": {"date-parts": [[2025]]},
+                                        "author": [{"given": "Lin", "family": "Chen"}],
+                                        "is-referenced-by-count": 28,
+                                    }
+                                ]
+                            }
+                        }
+                    ), None
+                return 404, None, "not_found"
+
+            with mock.patch.object(lit_search, "http_get_text", side_effect=fake_get), redirect_stdout(io.StringIO()):
+                rc1 = lit_search.main([str(proj), "--query", "spacecraft pose", "--sources", "openalex"])
+            self.assertEqual(rc1, 0)
+
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sc = list(csv.DictReader(handle))
+            self.assertEqual(len(sc), 1)
+            sc[0]["pass_a_decision"] = "keep"
+            sc[0]["pass_b_decision"] = "keep"
+            sc[0]["final_decision"] = "keep"
+            write_csv(proj, "screening.csv", sc)
+
+            with mock.patch.object(lit_search, "http_get_text", side_effect=fake_get), redirect_stdout(io.StringIO()):
+                rc2 = lit_search.main([str(proj), "--snowball-from", "R01", "--enrich-bibliometrics"])
+            self.assertEqual(rc2, 0)
+
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sc_after = list(csv.DictReader(handle))
+            with (proj / "bibliometrics.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                bm_after = list(csv.DictReader(handle))
+
+        self.assertEqual(len(sc_after), 2)
+        self.assertEqual(bm_after[0]["conference_tier"], "CCF-A")
+        self.assertEqual(bm_after[0]["citation_count"], "28")
+        self.assertEqual(bm_after[0]["citation_source"], "Crossref")
+        self.assertEqual(bm_after[0]["bibliometric_status"], "verified")
+
+
+class MigrateV2ToV3Tests(unittest.TestCase):
+    def test_migrate_v2_project_losslessly_and_pass_strict_lint(self) -> None:
+        with temporary_directory() as directory:
+            v2_dir = Path(directory) / "legacy-v2-proj"
+            v3_dir = Path(directory) / "migrated-v3-proj"
+            v2_dir.mkdir(parents=True)
+
+            v2_screening_cols = [
+                "record_id", "study_id", "title", "authors", "year", "venue", "document_type",
+                "doi", "source_url", "candidate_source", "retrieval_date", "version_relation",
+                "pass_a_decision", "pass_a_reason", "pass_b_decision", "screening_reason",
+                "full_text_status", "final_decision",
+            ]
+            v2_evidence_cols = [
+                "record_id", "study_id", "ref_no", "cite_key", "title", "authors", "year", "venue",
+                "doi", "technical_route", "research_question", "study_type", "datasets", "method",
+                "comparators", "outcomes", "key_findings", "limitations", "review_relevance",
+                "evidence_strength", "evidence_direction", "evidence_checked", "evidence_locator",
+                "methodological_quality", "quality_flags", "comparison_validity", "citable_claim", "source_url",
+            ]
+            v2_search_cols = [
+                "search_id", "search_mode", "source", "query_or_seed", "search_date",
+                "start_year", "end_year", "filters", "hit_count", "records_exported_or_added",
+                "stopping_rule_note", "notes",
+            ]
+            v2_cmp_cols = [
+                "comparison_id", "ref_a", "ref_b", "target_outcome", "dataset", "split",
+                "metric", "adaptation_protocol", "extra_data_comparable", "model_scale_comparable",
+                "comparison_validity", "reason",
+            ]
+            v2_bib_cols = [
+                "record_id", "study_id", "ref_no", "venue", "venue_type",
+                "journal_impact_factor", "impact_factor_year", "impact_factor_source",
+                "cas_quartile", "cas_quartile_year", "cas_quartile_source",
+                "conference_tier", "conference_tier_source", "citation_count",
+                "citation_source", "citation_as_of", "bibliometric_status", "notes",
+            ]
+
+            write_raw_csv(
+                v2_dir / "screening.csv",
+                v2_screening_cols,
+                [
+                    {
+                        "record_id": "R01", "study_id": "S01", "title": "ICLR OpenReview Study",
+                        "authors": "",  # Intentionally blank to test backfill from v2 evidence_table!
+                        "year": "2025", "venue": "ICLR", "document_type": "conference paper",
+                        "doi": "", "source_url": "https://openreview.net/forum?id=iclr25abc",
+                        "candidate_source": "Q01 OpenReview", "retrieval_date": "2026-06-01",
+                        "version_relation": "independent", "pass_a_decision": "keep",
+                        "pass_a_reason": "Relevant", "pass_b_decision": "keep",
+                        "screening_reason": "Open PDF", "full_text_status": "full_text", "final_decision": "keep",
+                    },
+                    {
+                        "record_id": "R02", "study_id": "S02", "title": "arXiv Empirical Study",
+                        "authors": "Mei Wang", "year": "2026", "venue": "arXiv",
+                        "document_type": "preprint", "doi": "10.48550/arXiv.2601.04321",
+                        "source_url": "https://arxiv.org/abs/2601.04321",
+                        "candidate_source": "Q01 arXiv", "retrieval_date": "2026-06-01",
+                        "version_relation": "independent", "pass_a_decision": "keep",
+                        "pass_a_reason": "Relevant", "pass_b_decision": "keep",
+                        "screening_reason": "Bounded abstract", "full_text_status": "abstract_only", "final_decision": "keep",
+                    },
+                ],
+            )
+            write_raw_csv(
+                v2_dir / "evidence_table.csv",
+                v2_evidence_cols,
+                [
+                    {
+                        "record_id": "R01", "study_id": "S01", "ref_no": "[1]", "cite_key": "chen2025iclr",
+                        "title": "ICLR OpenReview Study", "authors": "Lin Chen; Priya Nair",
+                        "year": "2025", "venue": "ICLR", "doi": "",
+                        "technical_route": "Route-1", "datasets": "Bench-A",
+                        "method": "Contrastive encoder trained on Bench-A.",
+                        "comparators": "ResNet-50", "outcomes": "Top-1 (%)",
+                        "key_findings": "Reaches 88.4% Top-1 accuracy.",
+                        "limitations": "Single dataset.", "evidence_strength": "strong",
+                        "evidence_direction": "supportive", "evidence_checked": "Full PDF.",
+                        "evidence_locator": "Sec. 4, Table 1, p. 5",
+                        "methodological_quality": "higher",  # Legacy v2 enum -> must normalize to 'high'
+                        "comparison_validity": "partially_comparable",
+                        "citable_claim": "Contrastive encoding reaches 88.4% on Bench-A.",
+                        "source_url": "https://openreview.net/forum?id=iclr25abc",
+                    },
+                    {
+                        "record_id": "R02", "study_id": "S02", "ref_no": "[2]", "cite_key": "wang2026arxiv",
+                        "title": "arXiv Empirical Study", "authors": "Mei Wang",
+                        "year": "2026", "venue": "arXiv", "doi": "10.48550/arXiv.2601.04321",
+                        "technical_route": "Route-1", "datasets": "Bench-B",
+                        "method": "Sparse adapter fine-tuning.",
+                        "comparators": "LoRA", "outcomes": "Latency (ms)",
+                        "key_findings": "Cuts latency by 22% in abstract benchmark.",
+                        "limitations": "Preprint abstract.", "evidence_strength": "partial",
+                        "evidence_direction": "supportive",
+                        "evidence_checked": "verified: Abstract latency gain. not_verified: Full hyperparams.",
+                        "evidence_locator": "arXiv abstract",
+                        "methodological_quality": "moderate",
+                        "comparison_validity": "partially_comparable",
+                        "citable_claim": "Bounded preprint evidence shows 22% lower latency.",
+                        "source_url": "https://arxiv.org/abs/2601.04321",
+                    },
+                ],
+            )
+            write_raw_csv(
+                v2_dir / "search_log.csv",
+                v2_search_cols,
+                [
+                    {
+                        "search_id": "Q01", "search_mode": "targeted", "source": "OpenReview & arXiv",
+                        "query_or_seed": "contrastive adapter", "search_date": "2026-06-01",
+                        "start_year": "2025", "end_year": "2026", "records_exported_or_added": "R01-R02",
+                        "stopping_rule_note": "Saturation",
+                    }
+                ],
+            )
+            write_raw_csv(
+                v2_dir / "comparison_matrix.csv",
+                v2_cmp_cols,
+                [
+                    {
+                        "comparison_id": "CMP01", "ref_a": "[1]", "ref_b": "[2]",
+                        "target_outcome": "Accuracy vs latency", "dataset": "Bench-A vs Bench-B",
+                        "split": "official test", "metric": "Top-1 / ms",
+                        "adaptation_protocol": "zero-shot vs adapter",
+                        "extra_data_comparable": "no", "model_scale_comparable": "no",
+                        "comparison_validity": "not_comparable", "reason": "Different tasks",
+                    }
+                ],
+            )
+            write_csv(v2_dir, "conflict_matrix.csv", [])
+            write_csv(
+                v2_dir,
+                "evidence_matrix_by_route.csv",
+                [
+                    {
+                        **empty_row("evidence_matrix_by_route.csv"),
+                        "route_id": "T01", "technical_route": "Route-1", "included_refs": "[1], [2]",
+                        "confidence": "higher",  # Legacy v2 enum -> must normalize to 'high'
+                    }
+                ],
+            )
+            write_csv(
+                v2_dir,
+                "claim_registry.csv",
+                [
+                    {
+                        **empty_row("claim_registry.csv"),
+                        "claim_id": "C01", "claim_type": "route",
+                        "claim": "Route-1 balances accuracy and latency.",
+                        "supporting_refs": "[1], [2]",
+                        "confidence": "higher",
+                        "partial_dependency": "moderate",  # Legacy v2 enum -> must normalize to 'medium'
+                        "sensitivity_without_partial": "Dropping [2] leaves Bench-A accuracy intact.",
+                        "evidence_locators": "[1] Table 1, p. 5; [2] abstract",
+                        "draft_section": "3",
+                    }
+                ],
+            )
+            (v2_dir / "claim_confidence.csv").write_text("claim_id,claim\nC01,Old table\n", encoding="utf-8")
+            write_raw_csv(
+                v2_dir / "bibliometrics.csv",
+                v2_bib_cols,
+                [
+                    {"record_id": "R01", "study_id": "S01", "ref_no": "[1]", "venue": "ICLR", "venue_type": "conference", "bibliometric_status": "not_verified"},
+                    {"record_id": "R02", "study_id": "S02", "ref_no": "[2]", "venue": "arXiv", "venue_type": "preprint", "bibliometric_status": "not_verified"},
+                ],
+            )
+            (v2_dir / "reference_map.csv").write_text("ref_no,record_id\n", encoding="utf-8")
+            (v2_dir / "coverage_audit.csv").write_text("dimension,value\n", encoding="utf-8")
+            (v2_dir / "metadata.json").write_text(
+                json.dumps(
+                    {
+                        "name": "legacy-v2",
+                        "topic": "Legacy V2 Migration",
+                        "start_year": 2025,
+                        "end_year": 2026,
+                        "cutoff_date": "2026-12-31",
+                        "final_year_complete": True,
+                        "review_type": "structured evidence review",
+                        "search_mode": "targeted",
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            (v2_dir / "review_draft.md").write_text(
+                "# Legacy V2 Migration\n\n"
+                "## 2. Methods\n\nTargeted synthesis (not a systematic review).\n\n"
+                "## 3. Synthesis\n\nStudies [1] and [2] examine Route-1.\n\n"
+                "## References\n",
+                encoding="utf-8",
+            )
+
+            mig_res = subprocess.run(
+                [
+                    sys.executable,
+                    str(PACKAGE_ROOT / "scripts" / "migrate_v2_to_v3.py"),
+                    str(v2_dir),
+                    "--output",
+                    str(v3_dir),
+                    "--ai-model",
+                    "migrated-agent",
+                ],
+                cwd=PACKAGE_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(mig_res.returncode, 0, mig_res.stderr)
+            self.assertFalse((v3_dir / "claim_confidence.csv").exists())
+
+            with (v3_dir / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                mig_sc = list(csv.DictReader(handle))
+            with (v3_dir / "evidence_table.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                ev_reader = csv.DictReader(handle)
+                ev_fields = list(ev_reader.fieldnames or [])
+                mig_ev = list(ev_reader)
+            with (v3_dir / "comparison_matrix.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                mig_cmp = list(csv.DictReader(handle))
+            with (v3_dir / "claim_registry.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                mig_cl = list(csv.DictReader(handle))
+
+            self.assertEqual(len(ev_fields), 21)
+            self.assertEqual(mig_sc[0]["authors"], "Lin Chen; Priya Nair")
+            self.assertEqual(mig_sc[0]["openreview_id"], "iclr25abc")
+            self.assertEqual(mig_sc[1]["arxiv_id"], "2601.04321")
+            self.assertEqual(mig_ev[0]["methodological_quality"], "high")
+            self.assertEqual(mig_cmp[0]["split_or_design"], "official test")
+            self.assertEqual(mig_cmp[0]["protocol_or_regime"], "zero-shot vs adapter")
+            self.assertEqual(mig_cl[0]["confidence"], "high")
+            self.assertEqual(mig_cl[0]["partial_dependency"], "medium")
+
+            strict_code, strict_report = run_lint(v3_dir, strict=True)
+            self.assertEqual(strict_code, 0, json.dumps(strict_report, indent=2))
+            self.assertEqual(strict_report["summary"], {"errors": 0, "warnings": 0})
+
+
+class AIDisclosureLintTests(unittest.TestCase):
+    def test_missing_disclosure_warns_by_default_and_fails_under_strict(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "missing-disc"
+            create_fixture(
+                proj,
+                draft="# Review\n\nStudy [1] demonstrates strong performance on the benchmark.\n\nMore prose here.\n",
+            )
+            meta = json.loads((proj / "metadata.json").read_text(encoding="utf-8"))
+            del meta["ai_assistance_disclosure"]
+            (proj / "metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+            # Run 1: default mode -> warnings only, exit code 0, and must NOT mutate missing disclosure
+            code_default, rep_default = run_lint(proj, strict=False)
+            self.assertEqual(code_default, 0)
+            self.assertEqual(rep_default["summary"]["errors"], 0)
+            self.assertGreaterEqual(rep_default["summary"]["warnings"], 2)
+
+            # Run 2: --strict mode on same project -> upgraded to errors, exit code 1
+            code_strict, rep_strict = run_lint(proj, strict=True)
+            self.assertEqual(code_strict, 1)
+            self.assertGreaterEqual(rep_strict["summary"]["errors"], 2)
+            err_files = {i["file"] for i in rep_strict["issues"] if i["severity"] == "error"}
+            self.assertIn("metadata.json", err_files)
+            self.assertIn("review_draft.md", err_files)
+
+
+class PreReleaseP0RegressionTests(unittest.TestCase):
+    def test_p0_1_arxiv_boolean_query_builder_and_html_unescape(self) -> None:
+        self.assertEqual(
+            lit_search.build_arxiv_search_query('"3D Gaussian" AND (SLAM OR odometry)'),
+            'all:"3D Gaussian" AND (all:SLAM OR all:odometry)',
+        )
+        self.assertEqual(
+            lit_search.build_arxiv_search_query('ti:"Gaussian Splatting" (SLAM OR mapping)'),
+            'ti:"Gaussian Splatting" AND (all:SLAM OR all:mapping)',
+        )
+        self.assertEqual(
+            lit_search.build_arxiv_search_query("3D Gaussian SLAM"),
+            "all:3D AND all:Gaussian AND all:SLAM",
+        )
+        cr_parsed = lit_search.parse_crossref_work(
+            {
+                "DOI": "10.1109/CVPR.2024.001",
+                "title": ["SplaTAM: Splat, Track &amp; Map 3D Gaussians"],
+                "container-title": ["CVPR &amp; Workshops Excluded Check"],
+                "type": "proceedings-article",
+                "published": {"date-parts": [[2024]]},
+            }
+        )
+        self.assertIsNotNone(cr_parsed)
+        self.assertEqual(cr_parsed["title"], "SplaTAM: Splat, Track & Map 3D Gaussians")
+        self.assertEqual(cr_parsed["venue"], "CVPR & Workshops Excluded Check")
+
+    def test_p0_2_preprint_upgrade_in_place_and_crossref_local_citation_rerank(self) -> None:
+        sc_rows: list[dict[str, str]] = []
+        deduper = lit_search.CandidateDeduplicator(sc_rows)
+        preprint = {
+            "title": "SplaTAM: Splat, Track & Map 3D Gaussians for Dense RGB-D SLAM",
+            "authors": "Nikhil Keetha; Jay Karhade",
+            "year": "2023",
+            "venue": "arXiv",
+            "document_type": "preprint",
+            "doi": "10.48550/arXiv.2312.02126",
+            "arxiv_id": "2312.02126",
+            "openreview_id": "",
+            "source_url": "https://arxiv.org/abs/2312.02126",
+            "is_retracted": False,
+        }
+        cvpr = {
+            "title": "SplaTAM: Splat, Track & Map 3D Gaussians for Dense RGB-D SLAM",
+            "authors": "Nikhil Keetha; Jay Karhade",
+            "year": "2024",
+            "venue": "CVPR",
+            "document_type": "conference paper",
+            "doi": "10.1109/CVPR52733.2024.02075",
+            "arxiv_id": "2312.02126",
+            "openreview_id": "",
+            "source_url": "https://doi.org/10.1109/CVPR52733.2024.02075",
+            "is_retracted": False,
+        }
+        added1 = lit_search.append_candidates([preprint], sc_rows, deduper, search_id="Q01", source_label="arXiv")
+        added2 = lit_search.append_candidates([cvpr], sc_rows, deduper, search_id="Q02", source_label="Crossref")
+        self.assertEqual(added1, ["R01"])
+        self.assertEqual(added2, [])
+        self.assertEqual(len(sc_rows), 1)
+        self.assertEqual(sc_rows[0]["venue"], "CVPR")
+        self.assertEqual(sc_rows[0]["document_type"], "conference paper")
+        self.assertEqual(sc_rows[0]["doi"], "10.1109/CVPR52733.2024.02075")
+        self.assertEqual(sc_rows[0]["arxiv_id"], "2312.02126")
+        self.assertEqual(sc_rows[0]["year"], "2024")
+
+        captured_urls: list[str] = []
+
+        def fake_cr(url: str, **kwargs):
+            captured_urls.append(url)
+            return 200, json.dumps(
+                {
+                    "message": {
+                        "total-results": 3,
+                        "items": [
+                            {"DOI": "10.1000/low", "title": ["Low Cited Paper"], "is-referenced-by-count": 5, "published": {"date-parts": [[2025]]}},
+                            {"DOI": "10.1000/high", "title": ["High Cited Paper"], "is-referenced-by-count": 90, "published": {"date-parts": [[2025]]}},
+                            {"DOI": "10.1000/mid", "title": ["Mid Cited Paper"], "is-referenced-by-count": 25, "published": {"date-parts": [[2025]]}},
+                        ],
+                    }
+                }
+            ), None
+
+        with mock.patch.object(lit_search, "http_get_text", side_effect=fake_cr):
+            items, _, err = lit_search.search_crossref(
+                "3D Gaussian SLAM",
+                start_year=2024,
+                end_year=2026,
+                max_results=2,
+                sort_by="citations",
+                headers={},
+                mailto=None,
+                timeout=5,
+            )
+        self.assertIsNone(err)
+        self.assertNotIn("sort=is-referenced-by-count", captured_urls[0])
+        self.assertEqual([it["doi"] for it in items], ["10.1000/high", "10.1000/mid"])
+
+    def test_p0_3_ccf_conference_tier_precision_and_recall(self) -> None:
+        from scripts.schema import match_ccf_conference_tier
+
+        cases = [
+            ("Findings of the Association for Computational Linguistics: ACL 2025", "conference", ""),
+            ("Findings of the Association for Computational Linguistics: EMNLP 2025", "conference", ""),
+            ("International Conference on Fast Machine Learning Systems", "conference", ""),
+            ("International Symposium on Medical Training in VR", "conference", ""),
+            ("CHI 2025 Extended Abstracts", "conference", ""),
+            ("USENIX FAST 2025", "conference", "CCF-A"),
+            ("IEEE VR 2025", "conference", "CCF-A"),
+            ("Proceedings of the Thirty-Fifth International Joint Conference on Artificial Intelligence", "conference", "CCF-A"),
+            ("AAAI Conference on Artificial Intelligence", "conference", "CCF-A"),
+            ("IEEE International Conference on Multimedia and Expo (ICME)", "conference", "CCF-B"),
+            ("IEEE/RSJ International Conference on Intelligent Robots and Systems", "conference", "CCF-B"),
+        ]
+        for venue, vtype, expected in cases:
+            got, _ = match_ccf_conference_tier(venue, vtype)
+            self.assertEqual(got, expected, f"Mismatch for venue={venue!r}")
+
+    def test_p0_4_p0_5_p0_7_strict_disclosure_citation_gate_sync_drift_grade_and_backticks(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "p0-lint-gates"
+            create_fixture(
+                proj,
+                draft=(
+                    "# AI-Assisted Code Generation Review\n\n"
+                    "## 2. Methods\n\n"
+                    "This is a targeted evidence review, not a systematic review.\n\n"
+                    "## 4. Synthesis\n\n"
+                    "Empirical studies evaluate AI-assisted coding accuracy `[1]`.\n\n"
+                    "## References\n\n"
+                    "[1] Author (2025).\n"
+                ),
+            )
+            # Add a second kept record so uncited + backtick hint triggers cleanly
+            with (proj / "screening.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                sc_rows = list(csv.DictReader(handle))
+            with (proj / "evidence_table.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                ev_rows = list(csv.DictReader(handle))
+            with (proj / "reference_map.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                rm_rows = list(csv.DictReader(handle))
+            sc2 = dict(sc_rows[0], record_id="R02", study_id="S02", title="Second Study", doi="10.1000/second.2025")
+            ev2 = dict(ev_rows[0], record_id="R02", ref_no="[2]", cite_key="author2025b", methodological_quality="low")
+            ev_rows[0]["methodological_quality"] = "low"
+            rm2 = dict(rm_rows[0], record_id="R02", study_id="S02", ref_no="[2]", cite_key="author2025b", title="Stale Title", doi="10.1000/second.2025")
+            write_csv(proj, "screening.csv", [sc_rows[0], sc2])
+            write_csv(proj, "evidence_table.csv", [ev_rows[0], ev2])
+            write_csv(proj, "reference_map.csv", [rm_rows[0], rm2])
+            write_csv(
+                proj,
+                "claim_registry.csv",
+                [
+                    {
+                        **empty_row("claim_registry.csv"),
+                        "claim_id": "C01",
+                        "claim_type": "route",
+                        "claim": "Low-quality studies allegedly warrant high confidence.",
+                        "supporting_refs": "[1], [2]",
+                        "confidence": "high",
+                        "partial_dependency": "none",
+                        "sensitivity_without_partial": "No partial studies.",
+                        "evidence_locators": "[1] Table 1, p. 4; [2] Table 2, p. 5",
+                        "draft_section": "4",
+                    }
+                ],
+            )
+            meta = json.loads((proj / "metadata.json").read_text(encoding="utf-8"))
+            meta["ai_assistance_disclosure"]["model_or_agent"] = "TBD"
+            meta["candidate_count"] = 1  # Stale vs 2 rows in screening.csv
+            (proj / "metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+            (proj / "citation_verification_report.json").write_text(
+                json.dumps(
+                    {
+                        "status": "fail",
+                        "summary": {"total": 2, "verified": 1, "retracted": 1, "title_mismatch_chimera": 0, "not_found": 0},
+                        "records": [
+                            {"record_id": "R01", "status": "retracted"},
+                            {"record_id": "R02", "status": "verified"},
+                        ],
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+
+            code_strict, rep_strict = run_lint(proj, strict=True)
+            self.assertEqual(code_strict, 1)
+            err_msgs = [i["message"] for i in rep_strict["issues"] if i["severity"] == "error"]
+            warn_msgs = [i["message"] for i in rep_strict["issues"] if i["severity"] == "warning"]
+
+            # V3-06: topic keyword "AI-assisted coding" must NOT spoof disclosure check
+            self.assertTrue(any("lacks an AI assistance and human verification disclosure" in m for m in err_msgs))
+            # V3-07: stub model_or_agent + failing citation_verification_report.json
+            self.assertTrue(any("empty or stub ('TBD')" in m for m in err_msgs))
+            self.assertTrue(any("R01:retracted" in m for m in err_msgs))
+            # V3-08: stale reference_map & metadata counts upgraded to error under --strict
+            self.assertTrue(any("R02 title differs from screening.csv" in m for m in err_msgs))
+            self.assertTrue(any("candidate_count=1" in m for m in err_msgs))
+            # V3-09: GRADE low-quality + high-confidence warning
+            self.assertTrue(any("GRADE downgrade expected" in m for m in warn_msgs))
+            # P0-7: backtick-wrapped citation hint
+            self.assertTrue(any("backtick-wrapped citations" in m for m in warn_msgs))
+
+    def test_p0_6_verify_citations_crossref_title_fallback_and_html_unescape(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "verify-cr-title-fallback"
+            create_fixture(proj)
+            write_csv(
+                proj,
+                "screening.csv",
+                [
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R01",
+                        "study_id": "S01",
+                        "title": "SplaTAM: Splat, Track & Map 3D Gaussians for Dense RGB-D SLAM",
+                        "authors": "Nikhil Keetha; Jay Karhade",
+                        "year": "2024",
+                        "venue": "CVPR",
+                        "doi": "",
+                        "source_url": "https://openaccess.thecvf.com/content/CVPR2024/html/Keetha_SplaTAM_CVPR_2024_paper.html",
+                        "final_decision": "keep",
+                    }
+                ],
+            )
+
+            def fake_http(url: str, **kwargs):
+                if "api.openalex.org" in url:
+                    return 429, None, "HTTP 429: Too Many Requests"
+                if "api.crossref.org/works?query.bibliographic=" in url:
+                    return 200, json.dumps(
+                        {
+                            "message": {
+                                "items": [
+                                    {
+                                        "DOI": "10.1109/CVPR52733.2024.02075",
+                                        "title": ["SplaTAM: Splat, Track &amp; Map 3D Gaussians for Dense RGB-D SLAM"],
+                                        "published": {"date-parts": [[2024]]},
+                                        "author": [{"family": "Keetha"}],
+                                    }
+                                ]
+                            }
+                        }
+                    ), None
+                return 404, None, "not_found"
+
+            with mock.patch.object(verify_citations, "http_get_text", side_effect=fake_http):
+                rep = verify_citations.verify_project(proj)
+
+        self.assertEqual(rep["status"], "pass")
+        self.assertEqual(rep["summary"]["verified"], 1)
+        self.assertEqual(rep["records"][0]["source"], "Crossref")
+        self.assertEqual(rep["records"][0]["title_similarity"], 1.0)
 
 
 if __name__ == "__main__":

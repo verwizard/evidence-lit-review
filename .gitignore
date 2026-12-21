@@ -3,5 +3,6 @@ __pycache__/
 .venv/
 .pytest_cache/
 review_lint_report.json
+citation_verification_report.json
 .test-tmp*/
 tmp*/

@@ -1,166 +1,139 @@
-# Lit Review v2
+# Evidence Lit Review (`v3.0.0`)
 
-`lit-review-v2` 是一个遵循开放 Agent Skills 规范（原生适配 Codex，同时兼容 Antigravity、Claude Code、Cursor 等宿主环境）的可追溯证据文献综述 Skill。你提供研究主题和范围要求，Agent 负责检索、两阶段筛选、提取逐篇证据、综合技术路线与冲突、自动同步派生表并校验引用与证据边界。
+`evidence-lit-review`（原 `lit-review-v2`）是一个遵循开放 Agent Skills 规范（原生适配 Codex，同时兼容 Antigravity、Claude Code、Cursor 等宿主环境）的可追溯证据文献综述 Skill，面向 STEM、人工智能与实证研究深度优化。你提供研究主题和范围要求，Agent 负责多源学术检索与前后向引文滚雪球、两阶段筛选、提取逐篇分析证据、综合技术路线与异质性冲突、自动富集会议分级与被引频次、核验引文真伪与撤稿状态，并按 Cochrane-RAISE / PRISMA-trAIce 规范完成 AI 透明度披露与一致性门禁校验。
 
-这个仓库是通用 Skill 本身。主题、年份和筛选条件由你每次调用时决定。文献检索、出版社页面访问和 PDF 阅读依赖当前智能体宿主可用的联网与文件读取工具；本包自带的校验与同步脚本仅使用 Python 标准库（无第三方依赖）。
+本仓库全部 6 个 CLI 工具坚守 **100% Python 标准库零第三方依赖**（兼容 Python `3.8–3.12` 以及 Windows / macOS / Linux）。
 
 ## 第一次使用，只需要做两件事
 
 ### 1. 安装 Skill
 
-把整个 `lit-review-v2` 文件夹放入对应智能体的 Skill 目录（若使用 ZIP 压缩包，请先解压到名为 `lit-review-v2` 的文件夹中再放入目标 `skills` 目录）。安装后重新打开会话或刷新 Skill 列表即可。
+把整个 `evidence-lit-review` 文件夹放入对应智能体的 Skill 目录（若使用 ZIP 压缩包，请解压到名为 `evidence-lit-review` 的文件夹后再放入目标 `skills` 目录）。安装后重新打开会话或刷新 Skill 列表即可。
 
 #### 多 Agent 平台安装路径速查表
 
 | Agent 宿主 | 用户级安装路径（Windows / macOS & Linux） | 项目级安装路径（工作区共享） | 调用方式 |
 | :--- | :--- | :--- | :--- |
-| **Codex** | `%USERPROFILE%\.codex\skills\lit-review-v2\` / `~/.codex/skills/lit-review-v2/` | `<workspace>/.agents/skills/lit-review-v2/` | `$lit-review-v2` |
-| **Antigravity** | `~/.gemini/config/skills/lit-review-v2/`（或经 `skills.json` 注册） | `<workspace>/.agents/skills/lit-review-v2/`（推荐） | 自动路由或直接点名 `lit-review-v2` |
-| **Claude Code** | `%USERPROFILE%\.claude\skills\lit-review-v2\` / `~/.claude/skills/lit-review-v2/` | `<workspace>/.claude/skills/lit-review-v2/` | `/lit-review-v2` 或自动路由 |
-| **Cursor** | `%USERPROFILE%\.cursor\skills\lit-review-v2\` / `~/.cursor/skills/lit-review-v2/` | `<workspace>/.cursor/skills/lit-review-v2/` 或 `.agents/skills/lit-review-v2/` | 自动路由或直接点名 `lit-review-v2` |
+| **Codex** | `%USERPROFILE%\.codex\skills\evidence-lit-review\` / `~/.codex/skills/evidence-lit-review/` | `<workspace>/.agents/skills/evidence-lit-review/` | `$evidence-lit-review` |
+| **Antigravity** | `~/.gemini/config/skills/evidence-lit-review/`（或经 `skills.json` 注册） | `<workspace>/.agents/skills/evidence-lit-review/`（推荐） | 自动路由或直接点名 `evidence-lit-review` |
+| **Claude Code** | `%USERPROFILE%\.claude\skills\evidence-lit-review\` / `~/.claude/skills/evidence-lit-review/` | `<workspace>/.claude/skills/evidence-lit-review/` | `/evidence-lit-review` 或自动路由 |
+| **Cursor** | `%USERPROFILE%\.cursor\skills\evidence-lit-review\` / `~/.cursor/skills/evidence-lit-review/` | `<workspace>/.cursor/skills/evidence-lit-review/` 或 `.agents/skills/evidence-lit-review/` | 自动路由或直接点名 `evidence-lit-review` |
 
 #### 通过 Git 安装与更新（以 Codex 为例，其他宿主替换目标路径即可）
 
 **Windows（PowerShell）**：
 
 ```powershell
-# 安装
-git clone git@github.com:verwizard/lit-review-v2-codex-skill.git "$env:USERPROFILE\.codex\skills\lit-review-v2"
+# 安装（SSH 或 HTTPS 均可）
+git clone git@github.com:verwizard/evidence-lit-review.git "$env:USERPROFILE\.codex\skills\evidence-lit-review"
 
 # 后续更新
-git -C "$env:USERPROFILE\.codex\skills\lit-review-v2" pull
+git -C "$env:USERPROFILE\.codex\skills\evidence-lit-review" pull
 ```
 
 **macOS / Linux（bash / zsh）**：
 
 ```bash
 # 安装
-git clone git@github.com:verwizard/lit-review-v2-codex-skill.git "$HOME/.codex/skills/lit-review-v2"
+git clone git@github.com:verwizard/evidence-lit-review.git "$HOME/.codex/skills/evidence-lit-review"
 
 # 后续更新
-git -C "$HOME/.codex/skills/lit-review-v2" pull
+git -C "$HOME/.codex/skills/evidence-lit-review" pull
 ```
 
-Skill 安装目录只存放通用指令与脚本；每次综述产生的 `review_draft.md`、CSV 和 lint 报告保存在独立的综述项目目录中。
+Skill 安装目录只存放通用指令与脚本；每次综述产生的 `review_draft.md`、CSV 账本和核验报告均保存在独立的综述项目目录中。
 
 ### 2. 描述你的综述需求
 
-在 Codex 中可直接通过 `$lit-review-v2` 调用（在其他智能体中可按技能名或直接描述任务触发）：
+在 Codex 中可通过 `$evidence-lit-review` 调用（在其他智能体中可按技能名或直接描述任务触发；少于 5 篇论文的轻量级引言 `Related Work` 需求会自动采用行内简明回复，不生成冗余空表）：
 
 ```text
-使用 $lit-review-v2 做一次文献综述。
+使用 $evidence-lit-review 做一次文献综述。
 
-研究主题：[填写主题]
-时间范围：[起始年份]—[结束年份]
-重点方向：[可选]
-已有 PDF、DOI 或参考文献：[有就提供，没有写“暂无”]
-纳入和排除标准：[可选]
+研究主题：<研究主题>
+时间范围：<起始年份>—<结束年份>
+重点方向：<技术路线或关注焦点，可选>
+已有 PDF、DOI、arXiv/OpenReview 或 .bib 文件：<如有请提供路径或列表>
+纳入和排除标准：<可选>
 输出格式：Markdown
-保存位置：[可选；不填写时使用当前工作区]
+保存位置：<可选；不指定时在当前工作区下按主题新建目录>
 ```
 
-如果信息不完整，Skill 会先追问主题、时间范围、文献类型、重点方向、筛选标准和输出格式。保存位置不指定时，会在当前工作区下创建一个按主题命名的综述项目并告知实际路径。示例中的方括号是待填写占位说明，不是固定参数。
+如果核心范围信息缺失，Skill 会先简明追问主题、年份窗口、文献类型与纳排边界后再启动项目构建。
 
 ## 最后会得到什么
 
-Agent 会新建一个独立的综述项目文件夹。普通用户建议先看以下 4 个文件：
+Agent 会新建一个独立的 `v3.0` 综述项目文件夹。建议优先查看以下 5 个核心交付物：
 
-1. `review_draft.md`：最终综述正文及自动渲染的完整编号参考文献表，优先阅读。
-2. `evidence_table.csv`：每篇纳入文献的数据集、方法、对比基线、关键结果、局限及具体证据定位（`evidence_locator`）。
-3. `screening.csv`：候选文献在 Pass A / Pass B 两阶段的去留决定及排除理由。
-4. `review_lint_report.json`：结构、跨表关系、引用覆盖、反样板化与证据边界检查报告。
+1. `review_draft.md`：最终综述正文、Cochrane-RAISE / PRISMA-trAIce 透明披露声明以及自动渲染的完整编号参考文献表。
+2. `screening.csv`：全项目唯一的书目真源（原生支持 `doi`、`arxiv_id`、`openreview_id`）及 Pass A / Pass B 两阶段纳排决定与理由。
+3. `evidence_table.csv`：精简无重复书目列的 21 列逐篇分析证据表（数据集、方法、对比基线、关键结果、局限、解耦质量评分及具体章节页码定位 `evidence_locator`）。
+4. `citation_verification_report.json`：联网对照 Crossref / OpenAlex / arXiv / OpenReview 的引文真伪、标题相似度（拦截嵌合体伪造引文）与撤稿核验报告。
+5. `review_lint_report.json`：表结构、跨表外键、引用覆盖、反样板化与 AI 透明度披露门禁报告。
 
-需要深入审计或后续增量更新时，再查看：
+用于深度溯源审计、文献管理软件互通与增量更新的配套文件包括：
 
-- `search_log.csv`：检索来源、检索式、导出记录编号和停止规则。
-- `claim_registry.csv`（及自动派生的 `claim_confidence.csv`）：核心综述结论由哪些论文支持或限制、具体定位与部分证据敏感性。
-- `comparison_matrix.csv`：哪些跨论文结果协议可比，哪些不可直接比较。
-- `evidence_matrix_by_route.csv`：按归一化技术路线汇总的证据、优劣势与异质性。
-- `conflict_matrix.csv`：论文间冲突及可能的异质性来源。
-- `reference_map.csv` 与 `coverage_audit.csv`：由脚本确定性生成的编号映射表以及年份、期刊/会议和证据强度覆盖统计。
-- `bibliometrics.csv`：影响因子、分区、会议层次和引用量；无法核实的内容标记为 `not_verified`。
-- `metadata.json`：研究范围、截止日期、纳排标准和统计数量。
+- `search_log.csv`：记录每次关键词检索、前后向引文滚雪球（`backward_snowball` / `forward_snowball`）或 `.bib` 种子导入的来源、命中数与入库记录编号。
+- `claim_registry.csv`：核心综述命题、支持/反例文献、具体 `[N] locator` 定位与部分证据敏感性分析。
+- `comparison_matrix.csv`、`evidence_matrix_by_route.csv` 与 `conflict_matrix.csv`：协议可比性矩阵（`split_or_design` / `protocol_or_regime`）、归一化技术路线综合表与异质性冲突矩阵。
+- `reference_map.csv` 与 `coverage_audit.csv`：由脚本确定性生成的关联编号视图及年份、载体与证据强度覆盖统计。
+- `bibliometrics.csv`：由脚本自动匹配内置 CCF 会议分级并经 OpenAlex 实时富集的被引频次及采集日期（`citation_as_of`）。
+- `references.bib` 与 `references.csl.json`：支持 LaTeX / Overleaf / Zotero / Pandoc 一键导入的标准书目导出文件（原生保留 `eprint` / `arXiv` 字段）。
+- `metadata.json`：研究范围、截止日期、`schema_version: "3.0"`、汇总计数及 `ai_assistance_disclosure` 审计记录。
 
-简单来说：`review_draft.md` 是给人阅读的完整综述，其余文件完整记录这篇综述是怎样检索、筛选、综合并核验结论的。
+## 仓库目录结构
 
-## 这个仓库里的文件是什么
+- `SKILL.md`：Agent 执行文献综述的核心工作流规范与开放标准元数据。
+- `agents/openai.yaml`：Skill 在 Codex 界面中的显示名称与默认提示语。
+- `scripts/init_review_project.py`：创建 `v3.0` 综述项目骨架（支持 `--search-mode`、`--lang auto|zh|en`、`--ai-model` 与 UTF-8 BOM 编码）。
+- `scripts/lit_search.py`：零依赖多源检索（OpenAlex / arXiv / Semantic Scholar）、前后向引文滚雪球、四级去重、撤稿自动排除与 `--enrich-bibliometrics` 计量自动富集引擎。
+- `scripts/sync_derived.py`：确定性生成 `reference_map.csv`、`coverage_audit.csv`、`bibliometrics.csv` 基础分级行、`references.bib`、`references.csl.json` 与正文参考文献表，并支持 `--import-bib` 导入种子 `.bib`。
+- `scripts/verify_citations.py`：级联查询 arXiv / Crossref / OpenAlex / OpenReview 核验引文真实性与撤稿状态。
+- `scripts/review_lint.py`：结构、词表、跨表一致性、反敷衍与 Cochrane-RAISE / PRISMA-trAIce 披露校验（支持 `--strict` 严格门禁）。
+- `scripts/migrate_v2_to_v3.py`：将旧版 `lit-review-v2`（`v2.0`–`v2.2`）项目一键无损迁移至 `v3.0` 结构。
+- `scripts/schema.py`：统一定义 `v3.0` 10 表 Schema、受控枚举词表、CCF 分级规则与披露辅助函数。
+- `references/`：工作流红线与降级 SOP（`workflow.md`）、10 表字段与枚举契约（`schemas.md`）、校准微示例（`mini-example.md`）、CLI 参数手册（`scripts-cli.md`）与学术 MCP 协同指南（`mcp-integration.md`）。
+- `evals/evals.json`：30 组中英双语触发路由评测用例与 4 组端到端执行契约基准。
+- `tests/`：脚本功能与离线 Mock 测试（`test_scripts.py`）及包规范一致性自检（`test_skill_spec.py`）。
 
-- `SKILL.md`：Agent 执行文献综述时遵循的核心说明与开放标准元数据。
-- `agents/openai.yaml`：Skill 在 Codex 界面中的显示名称和默认提示语。
-- `scripts/init_review_project.py`：创建空白综述项目（支持 `targeted`/`systematic` 模式、中英双语模板自动识别与 UTF-8 BOM 编码）。
-- `scripts/sync_derived.py`：从源表确定性生成 `reference_map.csv`、`claim_confidence.csv`、`coverage_audit.csv`、`references.bib`、`references.csl.json`，支持 `--import-bib` 导入 `.bib` 种子文献，更新 `metadata.json` 计数并渲染正文参考文献列表。
-- `scripts/verify_citations.py`：基于 Python 标准库级联查询 Crossref / OpenAlex / arXiv API，核验 DOI 存在性、标题一致性（拦截嵌合体伪造引文）与撤稿状态，生成 `citation_verification_report.json`。
-- `scripts/review_lint.py`：检查全部项目表的结构、受控词表、跨表书目与状态一致性、去重防双计、反敷衍规则与证据边界。
-- `scripts/schema.py`：统一定义各 CSV 表字段与受控枚举词表。
-- `references/`：详细工作流与降级策略（`workflow.md`）、字段与词表契约（`schemas.md`）、合成校准微示例（`mini-example.md`）及脚本 CLI 参数参考（`scripts-cli.md`）。
-- `tests/`：通用脚本自动化测试（`test_scripts.py`）与 Skill 包规范自检守卫测试（`test_skill_spec.py`）。
-- `CHANGELOG.md`：语义化版本变更记录。
-- `requirements.txt`：运行环境说明；脚本仅使用 Python 标准库（兼容 Python 3.8+）。
-
-正常调用时，Agent 会自动初始化项目、同步派生表并执行 lint，无需手动操作 CSV 或脚本。
-
-## 可选：手动运行脚本
-
-仅当你希望自己在终端中手动管理综述项目时使用（通过安装目录变量调用脚本，不受当前所在工作目录限制）：
+## 可选：在终端手动调用脚本或迁移旧项目
 
 **Windows（PowerShell）**：
 
 ```powershell
-$SkillDir = "$env:USERPROFILE\.codex\skills\lit-review-v2"
+$SkillDir = "$env:USERPROFILE\.codex\skills\evidence-lit-review"
 
+# 1. 初始化 v3.0 综述项目
 python "$SkillDir\scripts\init_review_project.py" `
   --output "D:\review-project" `
   --topic "your topic" `
   --start-year <start-year> `
   --end-year <end-year> `
-  --cutoff-date <YYYY-MM-DD> `
-  --lang auto
+  --ai-model "codex-agent"
 
-# 可选：从已有 BibTeX 文件导入种子候选集
-python "$SkillDir\scripts\sync_derived.py" "D:\review-project" --import-bib "D:\seeds.bib"
+# 2. 多源学术检索与前后向引文滚雪球（或使用 sync_derived.py --import-bib 导入已有 .bib）
+python "$SkillDir\scripts\lit_search.py" "D:\review-project" --query "your search keywords" --sources openalex,arxiv
+python "$SkillDir\scripts\lit_search.py" "D:\review-project" --snowball-from "R01,R02" --direction both
 
-# 填写完源表与正文后执行派生同步（含 references.bib / references.csl.json）、API 引文真伪核验与结构语义校验
+# 3. 完成筛选、证据提取与正文撰写后：自动富集计量指标、同步派生表、核验引文并运行严格 lint
+python "$SkillDir\scripts\lit_search.py" "D:\review-project" --enrich-bibliometrics --mailto "you@example.edu"
 python "$SkillDir\scripts\sync_derived.py" "D:\review-project" --assign-missing-refs
 python "$SkillDir\scripts\verify_citations.py" "D:\review-project" --mailto "you@example.edu"
-python "$SkillDir\scripts\review_lint.py" "D:\review-project"
+python "$SkillDir\scripts\review_lint.py" "D:\review-project" --strict
+
+# 附：将旧版 lit-review-v2 (v2.x) 项目无损升级到 v3.0
+python "$SkillDir\scripts\migrate_v2_to_v3.py" "D:\old-v2-review" --output "D:\migrated-v3-review"
 ```
 
-**macOS / Linux（bash / zsh）**：
-
-```bash
-SKILL_DIR="$HOME/.codex/skills/lit-review-v2"
-
-python3 "$SKILL_DIR/scripts/init_review_project.py" \
-  --output "./review-project" \
-  --topic "your topic" \
-  --start-year <start-year> \
-  --end-year <end-year> \
-  --cutoff-date <YYYY-MM-DD> \
-  --lang auto
-
-# 可选：从已有 BibTeX 文件导入种子候选集
-python3 "$SKILL_DIR/scripts/sync_derived.py" "./review-project" --import-bib "./seeds.bib"
-
-# 填写完源表与正文后执行派生同步（含 references.bib / references.csl.json）、API 引文真伪核验与结构语义校验
-python3 "$SKILL_DIR/scripts/sync_derived.py" "./review-project" --assign-missing-refs
-python3 "$SKILL_DIR/scripts/verify_citations.py" "./review-project" --mailto "you@example.edu"
-python3 "$SKILL_DIR/scripts/review_lint.py" "./review-project"
-```
-
-`review_lint.py` 能确定性检查表结构、词表枚举、跨表一致性、编号映射、正文引用覆盖与证据边界标注；`verify_citations.py` 可联网对照 Crossref / OpenAlex / arXiv 核验 DOI 存在性、标题匹配度与撤稿状态；论文具体实验结论仍需结合原文核查。
-
-在仓库根目录运行全量自动化测试（脚本功能测试 + Skill 规范自检）：
+在仓库根目录运行全量自动化测试：
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-测试使用临时目录并自动清理，不会修改你的实际综述项目。
+## 证据与透明度边界
 
-## 证据边界
-
-- 定向检索结果称为 targeted evidence review（定向证据综述），除非提供完整可复现的系统检索协议与导出记录，否则不能声称系统综述或数据库穷尽覆盖。
-- 论文、真实作者、DOI、结果和 evidence locator（证据定位）必须经过核验；全文核验才可标 `strong`。
-- 只有摘要或部分内容可用时，必须标为 `partial` 并区分 `verified` 和 `not_verified`。
-- 数据集、划分、额外训练数据、模型规模或硬件不一致时，不能直接按单一指标排名。
-- 影响因子、分区和引用量仅作带来源和日期的背景标注，不作硬门槛；无法核实就保留为 `not_verified`。
+- 定向检索结果称为 `targeted evidence review`（定向证据综述）；除非用户提供完整可复现的系统检索协议与全量导出记录，否则绝不声称 PRISMA 系统综述或数据库穷尽覆盖。
+- 论文、真实作者、DOI、`arxiv_id` / `openreview_id`、实验结果和 `evidence_locator` 必须可核查；核验过全文具体章节图表才可标 `strong`，仅核对摘要或元数据必须标 `partial` 并分离 `verified` 与 `not_verified`。
+- 数据集、划分/研究设计（`split_or_design`）、协议/机制（`protocol_or_regime`）、额外数据或模型规模不一致时，禁止按单一指标强行排名。
+- 遵循 Cochrane-RAISE / PRISMA-trAIce 披露规范记录 AI 辅助环节与已运行核验工具，人工复核完成前如实保持 `human_verification_status: "pending"`。

@@ -4,6 +4,14 @@ All notable changes to `evidence-lit-review` (formerly `lit-review-v2`) will be 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.1] - 2026-12-21
+
+### Fixed
+- **Bare arXiv ID snowballing & seed similarity guard (`scripts/lit_search.py`)**: `resolve_seed_to_openalex_work()` now natively recognizes bare arXiv IDs (e.g. `2405.14831`) and `arxiv.org` URLs via `ARXIV_ID_RE` mapping to `10.48550/arXiv.<id>`, stops explicit identifiers from silently falling through to fuzzy full-text search, and requires `>=0.85` normalized title similarity on title-search seed lookups.
+- **Publisher DOI verification priority (`scripts/verify_citations.py`)**: Records carrying both a non-arXiv publisher DOI and an `arxiv_id` now verify the publisher DOI first via Crossref + OpenAlex batch lookup rather than bypassing Crossref through the `arxiv_id` branch, preventing hallucinated publisher DOIs from passing on a valid preprint ID.
+- **arXiv title-query cleanup & OpenAlex venue casing (`scripts/lit_search.py`)**: `build_arxiv_search_query()` strips trailing punctuation (`:;,!?`) and omits lowercase English stopwords (`and`, `of`, `for`, `in`, `the`, etc.) while keeping uppercase boolean operators (`AND`, `OR`, `ANDNOT`), fixing zero-hit full-title arXiv lookups; `parse_openalex_work()` title-cases all-lowercase OpenAlex venue strings.
+- **All-`strong` `sensitivity_without_partial` exemption (`scripts/review_lint.py`)**: Uniform `sensitivity_without_partial` text across `>=3` claims is now only flagged when the project actually contains at least one `partial` study (`actual_partial > 0`).
+
 ## [3.0.0] - 2026-12-21
 
 ### Added

@@ -80,7 +80,7 @@ def first_author_surname(authors: str) -> str:
 def build_headers(mailto: str | None) -> dict[str, str]:
     contact = f" (mailto:{mailto})" if mailto else ""
     return {
-        "User-Agent": f"evidence-lit-review-citation-verifier/3.0.0{contact}",
+        "User-Agent": f"evidence-lit-review-citation-verifier/3.0.1{contact}",
         "Accept": "application/json, application/atom+xml;q=0.9, */*;q=0.8",
     }
 
@@ -478,12 +478,12 @@ def verify_project(
     headers = build_headers(mailto)
     records = load_target_records(project, include_excluded=include_excluded)
 
-    # Pre-fetch non-arXiv DOIs in batch from OpenAlex (fast, includes retraction & citation counts)
+    # Pre-fetch non-arXiv publisher DOIs in batch from OpenAlex (even when arxiv_id is also recorded)
     non_arxiv_dois = sorted(
         {
             normalize_doi(cell(r, "doi"))
             for r in records
-            if cell(r, "doi") and not extract_arxiv_id(cell(r, "doi"), cell(r, "source_url"), cell(r, "arxiv_id"))
+            if cell(r, "doi") and not normalize_doi(cell(r, "doi")).lower().startswith("10.48550/arxiv.")
         }
     )
     oa_batch, _ = lookup_openalex_batch_dois(non_arxiv_dois, headers=headers, mailto=mailto, timeout=timeout)
@@ -495,19 +495,12 @@ def verify_project(
         title = cell(rec, "title")
         arxiv_id = extract_arxiv_id(doi, url, cell(rec, "arxiv_id"))
         _, openreview_id = extract_arxiv_and_openreview(doi, url, arxiv_id or "", cell(rec, "openreview_id"))
+        has_publisher_doi = bool(doi) and not doi.lower().startswith("10.48550/arxiv.")
 
         match: dict | None = None
         last_err: str | None = None
 
-        if arxiv_id:
-            match, last_err = lookup_arxiv_id(arxiv_id, headers=headers, timeout=timeout)
-            if not match and title:
-                oa_match, oa_err = lookup_openalex_title(title, headers=headers, mailto=mailto, timeout=timeout)
-                if oa_match:
-                    match = oa_match
-                elif oa_err and oa_err != "not_found":
-                    last_err = oa_err
-        elif doi:
+        if has_publisher_doi:
             cr_match, cr_err = lookup_crossref_doi(doi, headers=headers, timeout=timeout)
             oa_cached = oa_batch.get(doi.lower())
             if cr_match:
@@ -523,12 +516,27 @@ def verify_project(
                 match = oa_cached
             else:
                 last_err = cr_err
-                if cr_err != "not_found" and title:
-                    oa_match, oa_err = lookup_openalex_title(title, headers=headers, mailto=mailto, timeout=timeout)
-                    if oa_match:
-                        match = oa_match
-                    elif oa_err:
-                        last_err = oa_err
+                if cr_err != "not_found":
+                    if arxiv_id:
+                        ax_match, ax_err = lookup_arxiv_id(arxiv_id, headers=headers, timeout=timeout)
+                        if ax_match:
+                            match = ax_match
+                        elif ax_err:
+                            last_err = ax_err
+                    if not match and title:
+                        oa_match, oa_err = lookup_openalex_title(title, headers=headers, mailto=mailto, timeout=timeout)
+                        if oa_match:
+                            match = oa_match
+                        elif oa_err:
+                            last_err = oa_err
+        elif arxiv_id:
+            match, last_err = lookup_arxiv_id(arxiv_id, headers=headers, timeout=timeout)
+            if not match and title:
+                oa_match, oa_err = lookup_openalex_title(title, headers=headers, mailto=mailto, timeout=timeout)
+                if oa_match:
+                    match = oa_match
+                elif oa_err and oa_err != "not_found":
+                    last_err = oa_err
         elif title:
             match, last_err = lookup_openalex_title(title, headers=headers, mailto=mailto, timeout=timeout)
             if not match or title_similarity(title, match.get("matched_title") or "") < similarity_threshold:

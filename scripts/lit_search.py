@@ -21,6 +21,7 @@ from pathlib import Path
 
 try:
     from schema import (
+        ARXIV_ID_RE,
         CSV_SCHEMAS,
         extract_arxiv_and_openreview,
         match_ccf_conference_tier,
@@ -28,6 +29,7 @@ try:
     )
 except ImportError:  # pragma: no cover
     from .schema import (
+        ARXIV_ID_RE,
         CSV_SCHEMAS,
         extract_arxiv_and_openreview,
         match_ccf_conference_tier,
@@ -87,7 +89,7 @@ def normalize_title(title: str) -> str:
 def build_headers(mailto: str | None = None, s2_api_key: str | None = None) -> dict[str, str]:
     contact = f" (mailto:{mailto})" if mailto else ""
     headers = {
-        "User-Agent": f"evidence-lit-review-search/3.0.0{contact}",
+        "User-Agent": f"evidence-lit-review-search/3.0.1{contact}",
         "Accept": "application/json, application/atom+xml;q=0.9, */*;q=0.8",
     }
     if s2_api_key:
@@ -135,6 +137,24 @@ def http_get_text(
     return None, None, last_err
 
 
+VENUE_MINOR_WORDS = {"a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"}
+
+
+def normalize_venue_casing(venue: str) -> str:
+    """Title-case all-lowercase OpenAlex venue strings (e.g. 'neural information processing systems')."""
+    v = (venue or "").strip()
+    if not v or v.lower() == "arxiv" or v != v.lower() or not any(ch.isalpha() for ch in v):
+        return v
+    words = v.split()
+    out: list[str] = []
+    for idx, w in enumerate(words):
+        if idx > 0 and w in VENUE_MINOR_WORDS:
+            out.append(w)
+        else:
+            out.append(w.capitalize())
+    return " ".join(out)
+
+
 def parse_openalex_work(work: dict) -> dict[str, object] | None:
     if not isinstance(work, dict):
         return None
@@ -153,7 +173,7 @@ def parse_openalex_work(work: dict) -> dict[str, object] | None:
 
     primary_loc = work.get("primary_location") or {}
     source_obj = primary_loc.get("source") or {}
-    venue = (source_obj.get("display_name") or "").strip()
+    venue = normalize_venue_casing((source_obj.get("display_name") or "").strip())
     source_type = (source_obj.get("type") or "").lower()
     work_type = (work.get("type") or "").lower()
 
@@ -447,6 +467,7 @@ ARXIV_TOKEN_RE = re.compile(
 )
 ARXIV_PREFIX_RE = re.compile(r"^(?:all|ti|abs|au|cat|co|jr|rn|id):", re.IGNORECASE)
 ARXIV_BOOL_OPS = {"AND", "OR", "ANDNOT"}
+ARXIV_STOPWORDS = {"a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"}
 
 
 def build_arxiv_search_query(query: str) -> str:
@@ -457,6 +478,16 @@ def build_arxiv_search_query(query: str) -> str:
     tokens = ARXIV_TOKEN_RE.findall(raw)
     if not tokens:
         return f"all:{raw}"
+    has_non_stopword = any(
+        tok not in {"(", ")"}
+        and tok not in ARXIV_BOOL_OPS
+        and (
+            tok.startswith('"')
+            or bool(ARXIV_PREFIX_RE.match(tok))
+            or tok.strip(":;,!?") not in ARXIV_STOPWORDS
+        )
+        for tok in tokens
+    )
     out: list[str] = []
     prev_kind = ""  # "operand", "op", "lparen", "rparen"
     for tok in tokens:
@@ -472,12 +503,18 @@ def build_arxiv_search_query(query: str) -> str:
             out.append(tok)
             prev_kind = "op"
         else:
+            if ARXIV_PREFIX_RE.match(tok) or tok.startswith('"'):
+                formatted = tok if ARXIV_PREFIX_RE.match(tok) else f"all:{tok}"
+            else:
+                cleaned = tok.strip(":;,!?")
+                if not cleaned:
+                    continue
+                if has_non_stopword and cleaned in ARXIV_STOPWORDS:
+                    continue
+                formatted = f"all:{cleaned}"
             if prev_kind in {"operand", "rparen"}:
                 out.append("AND")
-            if ARXIV_PREFIX_RE.match(tok):
-                out.append(tok)
-            else:
-                out.append(f"all:{tok}")
+            out.append(formatted)
             prev_kind = "operand"
     # Strip trailing dangling operator if malformed input ended with AND/OR
     while out and out[-1] in ARXIV_BOOL_OPS:
@@ -694,7 +731,9 @@ def resolve_seed_to_openalex_work(
     params = _oa_params({}, mailto)
     q_suffix = f"?{urllib.parse.urlencode(params)}" if params else ""
 
+    is_explicit_id = False
     if re.fullmatch(r"W\d+", token, flags=re.IGNORECASE):
+        is_explicit_id = True
         url = f"{OPENALEX_WORKS_URL}/{token.upper()}{q_suffix}"
         st, body, err = http_get_text(url, headers=headers, timeout=timeout)
         if st == 200 and body:
@@ -702,10 +741,17 @@ def resolve_seed_to_openalex_work(
         if st == 429:
             return None, err
 
-    if token.lower().startswith("arxiv:"):
-        token = f"10.48550/arXiv.{token.split(':', 1)[1].strip()}"
+    if token.lower().startswith("arxiv:") or ARXIV_ID_RE.fullmatch(token):
+        is_explicit_id = True
+        token = f"10.48550/arXiv.{base_arxiv_id(token)}"
+    elif "arxiv.org/" in token.lower():
+        ax_extracted, _ = extract_arxiv_and_openreview("", token)
+        if ax_extracted:
+            is_explicit_id = True
+            token = f"10.48550/arXiv.{base_arxiv_id(ax_extracted)}"
 
     if token.startswith("10.") or "doi.org/" in token.lower():
+        is_explicit_id = True
         clean = normalize_doi(token)
         doi_url = f"{OPENALEX_WORKS_URL}/https://doi.org/{urllib.parse.quote(clean, safe='')}{q_suffix}"
         st, body, err = http_get_text(doi_url, headers=headers, timeout=timeout)
@@ -714,14 +760,23 @@ def resolve_seed_to_openalex_work(
         if st == 429:
             return None, err
 
-    lookup_title = title_fallback or token
+    lookup_title = title_fallback or ("" if is_explicit_id else token)
     if lookup_title:
-        s_params = _oa_params({"search": lookup_title, "per-page": "3"}, mailto)
+        s_params = _oa_params({"search": lookup_title, "per-page": "5"}, mailto)
         st, body, err = http_get_text(f"{OPENALEX_WORKS_URL}?{urllib.parse.urlencode(s_params)}", headers=headers, timeout=timeout)
         if st == 200 and body:
             results = json.loads(body).get("results") or []
-            if results:
-                return results[0], None
+            norm_q = normalize_title(lookup_title)
+            best_work: dict | None = None
+            best_sim = 0.0
+            for cand in results:
+                cand_title = html.unescape(str(cand.get("display_name") or cand.get("title") or ""))
+                sim = SequenceMatcher(None, norm_q, normalize_title(cand_title)).ratio()
+                if sim > best_sim:
+                    best_sim = sim
+                    best_work = cand
+            if best_work is not None and best_sim >= 0.85:
+                return best_work, None
         return None, err or "seed_not_found"
     return None, "seed_not_found"
 

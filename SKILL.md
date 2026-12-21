@@ -4,7 +4,7 @@ description: "Builds targeted, evidence-traceable literature reviews (定向证�
 license: MIT
 compatibility: "Requires Python >= 3.8 (standard library only, zero third-party packages) for project initialization, OpenAlex/arXiv/Semantic Scholar search & citation snowballing, derived-table & BibTeX sync, Crossref/OpenAlex/arXiv/OpenReview citation verification, v2-to-v3 migration, and semantic review lint."
 metadata:
-  version: "3.0.0"
+  version: "3.0.1"
   author: "overwizard ma (@verwizard)"
   short-description: "Evidence-traceable targeted literature reviews"
 ---

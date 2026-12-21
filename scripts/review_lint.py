@@ -1065,7 +1065,9 @@ def main(argv: list[str] | None = None) -> int:
                     }
                 )
 
-    if len(claims) >= 3:
+    actual_strong = sum(1 for row in evidence if cell(row, "evidence_strength") == "strong")
+    actual_partial = sum(1 for row in evidence if cell(row, "evidence_strength") == "partial")
+    if len(claims) >= 3 and actual_partial > 0:
         sens_vals = [cell(r, "sensitivity_without_partial") for r in claims if cell(r, "sensitivity_without_partial")]
         if len(sens_vals) >= 3 and len(set(sens_vals)) == 1:
             issues.append(
@@ -1077,8 +1079,6 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     # 8. Coverage audit reconciliation
-    actual_strong = sum(1 for row in evidence if cell(row, "evidence_strength") == "strong")
-    actual_partial = sum(1 for row in evidence if cell(row, "evidence_strength") == "partial")
     if coverage_audit:
         by_dim: dict[str, list[dict]] = {}
         for idx, row in enumerate(coverage_audit, start=1):

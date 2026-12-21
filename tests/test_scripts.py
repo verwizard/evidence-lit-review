@@ -2512,6 +2512,142 @@ class PreReleaseP0RegressionTests(unittest.TestCase):
         self.assertEqual(rep["records"][0]["source"], "Crossref")
         self.assertEqual(rep["records"][0]["title_similarity"], 1.0)
 
+    def test_v301_bare_arxiv_seed_resolution_similarity_guard_and_query_cleanup(self) -> None:
+        captured: list[str] = []
+
+        def fake_oa(url: str, **kwargs):
+            captured.append(url)
+            if "https://doi.org/10.48550%2FarXiv.2405.14831" in url:
+                return 200, json.dumps({"id": "https://openalex.org/W42", "display_name": "HippoRAG"}), None
+            if "search=" in url:
+                return 200, json.dumps({"results": [{"id": "https://openalex.org/W99", "display_name": "Completely Unrelated LongMemEval Paper"}]}), None
+            return 404, None, "not_found"
+
+        with mock.patch.object(lit_search, "http_get_text", side_effect=fake_oa):
+            work, err = lit_search.resolve_seed_to_openalex_work("2405.14831", [], headers={}, mailto=None, timeout=5)
+            self.assertIsNone(err)
+            self.assertEqual(work["id"], "https://openalex.org/W42")
+
+            # Unindexed explicit arXiv ID must NOT fall through to fuzzy text search
+            work_miss, err_miss = lit_search.resolve_seed_to_openalex_work("2599.99999", [], headers={}, mailto=None, timeout=5)
+            self.assertIsNone(work_miss)
+            self.assertEqual(err_miss, "seed_not_found")
+
+            # Unrelated title match (<0.85 similarity) must be rejected
+            work_bad, err_bad = lit_search.resolve_seed_to_openalex_work("GraphRAG Multi-Hop Retrieval Study", [], headers={}, mailto=None, timeout=5)
+            self.assertIsNone(work_bad)
+            self.assertEqual(err_bad, "seed_not_found")
+
+        # Full title arXiv query strips punctuation and lowercase stopwords while keeping boolean operators
+        self.assertEqual(
+            lit_search.build_arxiv_search_query("Beyond Static Retrieval: Opportunities and Pitfalls of Iterative Retrieval in GraphRAG"),
+            "all:Beyond AND all:Static AND all:Retrieval AND all:Opportunities AND all:Pitfalls AND all:Iterative AND all:Retrieval AND all:GraphRAG",
+        )
+        self.assertEqual(
+            lit_search.normalize_venue_casing("neural information processing systems"),
+            "Neural Information Processing Systems",
+        )
+        self.assertEqual(lit_search.normalize_venue_casing("arXiv"), "arXiv")
+
+    def test_v301_verify_citations_prioritizes_publisher_doi_over_arxiv_id(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "verify-pub-doi-first"
+            create_fixture(proj)
+            write_csv(
+                proj,
+                "screening.csv",
+                [
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R01",
+                        "study_id": "S01",
+                        "title": "HippoRAG: Neurobiologically Inspired Long-Term Memory for Large Language Models",
+                        "authors": "Bernal Jimenez Gutierrez; Yu Su",
+                        "year": "2024",
+                        "venue": "NeurIPS",
+                        "doi": "10.52202/079017-1902",
+                        "arxiv_id": "2405.14831",
+                        "final_decision": "keep",
+                    },
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R02",
+                        "study_id": "S02",
+                        "title": "Paper With Hallucinated Publisher DOI",
+                        "authors": "Alice Smith",
+                        "year": "2025",
+                        "venue": "CVPR",
+                        "doi": "10.1109/FAKE.2025.99999",
+                        "arxiv_id": "2405.14831",
+                        "final_decision": "keep",
+                    },
+                ],
+            )
+
+            def fake_http(url: str, **kwargs):
+                if "api.crossref.org/works/10.52202%2F079017-1902" in url:
+                    return 200, json.dumps(
+                        {
+                            "message": {
+                                "DOI": "10.52202/079017-1902",
+                                "title": ["HippoRAG: Neurobiologically Inspired Long-Term Memory for Large Language Models"],
+                                "published": {"date-parts": [[2024]]},
+                                "author": [{"family": "Gutierrez"}],
+                            }
+                        }
+                    ), None
+                if "api.crossref.org/works/10.1109%2FFAKE.2025.99999" in url:
+                    return 404, None, None
+                if "export.arxiv.org/api/query" in url:
+                    raise AssertionError("arXiv should NOT bypass publisher DOI verification")
+                return 404, None, "not_found"
+
+            with mock.patch.object(verify_citations, "http_get_text", side_effect=fake_http):
+                rep = verify_citations.verify_project(proj)
+
+        by_id = {r["record_id"]: r for r in rep["records"]}
+        self.assertEqual(by_id["R01"]["status"], "verified")
+        self.assertEqual(by_id["R01"]["source"], "Crossref")
+        self.assertEqual(by_id["R02"]["status"], "not_found")
+        self.assertEqual(rep["status"], "fail")
+
+    def test_v301_sensitivity_without_partial_exempt_when_zero_partial_studies(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "all-strong-claims"
+            create_fixture(proj)
+            claims = [
+                {
+                    **empty_row("claim_registry.csv"),
+                    "claim_id": f"C0{i}",
+                    "claim_type": "route",
+                    "claim": f"Distinct claim {i} supported by full text.",
+                    "supporting_refs": "[1]",
+                    "confidence": "high",
+                    "partial_dependency": "none",
+                    "sensitivity_without_partial": "Not applicable (0 partial studies in project).",
+                    "evidence_locators": f"[1] Table {i}, p. {i + 2}",
+                }
+                for i in (1, 2, 3)
+            ]
+            write_csv(proj, "claim_registry.csv", claims)
+
+            code_strong, rep_strong = run_lint(proj)
+            self.assertEqual(code_strong, 0)
+            self.assertFalse(
+                any("identical sensitivity_without_partial" in i["message"] for i in rep_strong["issues"])
+            )
+
+            # Once a partial study exists, identical sensitivity_without_partial text MUST warn again
+            with (proj / "evidence_table.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                ev = list(csv.DictReader(handle))
+            ev[0]["evidence_strength"] = "partial"
+            ev[0]["evidence_checked"] = "verified: abstract. not_verified: full text."
+            write_csv(proj, "evidence_table.csv", ev)
+            _, rep_partial = run_lint(proj)
+            self.assertTrue(
+                any("identical sensitivity_without_partial" in i["message"] for i in rep_partial["issues"])
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

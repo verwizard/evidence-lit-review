@@ -44,6 +44,65 @@ PDF_HEADING_RE = re.compile(
 TABLE_MENTION_RE = re.compile(r"\bTable\s+(\d+|[A-Z]\.?\d+)\b", re.IGNORECASE)
 FIG_MENTION_RE = re.compile(r"\b(?:Fig\.?|Figure)\s+(\d+|[A-Z]\.?\d+)\b", re.IGNORECASE)
 
+DEFAULT_STANDARD_CHARS = 4000
+DEFAULT_HIGH_VALUE_CHARS = 12000
+DEFAULT_LOW_VALUE_CHARS = 1800
+FULLTEXT_SOURCE_MODES = {"arxiv_html", "local_pdf", "remote_pdf"}
+
+HIGH_VALUE_SECTION_RE = re.compile(
+    r"\b(?:method(?:ology|s)?|approach(?:es)?|framework|architecture|model(?:ing)?|algorithm(?:s)?"
+    r"|formulation|setup|implementation|dataset(?:s)?|benchmark(?:s)?|experiment(?:s|al)?"
+    r"|evaluation(?:s)?|result(?:s)?|ablation(?:s)?|analysis|discussion|limitation(?:s)?"
+    r"|failure(?:s)?|error(?:s)?|conclusion(?:s)?)\b",
+    re.IGNORECASE,
+)
+LOW_VALUE_SECTION_RE = re.compile(
+    r"\b(?:introduction|related\s+work|prior\s+work|background|preliminar(?:y|ies)|broader\s+impact|ethic(?:s|al))\b",
+    re.IGNORECASE,
+)
+
+
+def classify_section_role(heading: str) -> str:
+    """Classify a paper section heading into high_value, low_value, or standard."""
+    text = (heading or "").strip()
+    if not text:
+        return "standard"
+    if HIGH_VALUE_SECTION_RE.search(text):
+        return "high_value"
+    if LOW_VALUE_SECTION_RE.search(text):
+        return "low_value"
+    return "standard"
+
+
+def section_char_budget(
+    heading: str,
+    *,
+    standard_chars: int = DEFAULT_STANDARD_CHARS,
+    high_value_chars: int = DEFAULT_HIGH_VALUE_CHARS,
+    low_value_chars: int = DEFAULT_LOW_VALUE_CHARS,
+    uniform_budget: bool = False,
+) -> tuple[str, int]:
+    role = classify_section_role(heading)
+    if uniform_budget:
+        return role, standard_chars
+    if role == "high_value":
+        return role, high_value_chars
+    if role == "low_value":
+        return role, low_value_chars
+    return role, standard_chars
+
+
+def build_section_hint(heading: str) -> str:
+    """Build a short regex-friendly hint token for --show-section drill-down."""
+    cleaned = clean_ws(heading)
+    m = re.match(r"^(\d+(?:\.\d+){0,2}|[A-Z]\.\d+|[IVX]+(?:\.[A-Z])?)\b", cleaned)
+    if m:
+        return m.group(1)
+    words = re.findall(r"[A-Za-z0-9\u4e00-\u9fff]+", cleaned)
+    if words:
+        return " ".join(words[:2])
+    return cleaned[:24] or ".*"
+
 
 def cell(row: dict, col: str) -> str:
     return (row.get(col) or "").strip()
@@ -80,7 +139,7 @@ def write_csv_rows(path: Path, fieldnames: list[str], rows: list[dict[str, objec
 def build_headers(mailto: str | None = None) -> dict[str, str]:
     contact = f" (mailto:{mailto})" if mailto else ""
     return {
-        "User-Agent": f"evidence-lit-review-fulltext/3.1.1{contact}",
+        "User-Agent": f"evidence-lit-review-fulltext/3.2.0{contact}",
         "Accept": "text/html, application/pdf, application/atom+xml;q=0.9, */*;q=0.8",
     }
 
@@ -321,18 +380,19 @@ class ArXivHTMLStructuredParser(HTMLParser):
             self._para_buf.append(data)
 
 
-def render_markdown_table(rows: list[list[str]], max_rows: int = 35) -> str:
+def render_markdown_table(rows: list[list[str]], max_rows: int | None = None) -> str:
     if not rows:
         return ""
     num_cols = max(len(r) for r in rows)
+    shown_rows = rows if (max_rows is None or max_rows <= 0) else rows[:max_rows]
     norm_rows = [
         [c.replace("|", "\\|").replace("\n", " ") for c in (r + [""] * (num_cols - len(r)))]
-        for r in rows[:max_rows]
+        for r in shown_rows
     ]
     header = "| " + " | ".join(norm_rows[0]) + " |"
     sep = "| " + " | ".join(["---"] * num_cols) + " |"
     body = ["| " + " | ".join(r) + " |" for r in norm_rows[1:]]
-    if len(rows) > max_rows:
+    if max_rows is not None and max_rows > 0 and len(rows) > max_rows:
         body.append(f"| *... ({len(rows) - max_rows} additional rows truncated)*" + " |" * num_cols)
     return "\n".join([header, sep, *body])
 
@@ -523,10 +583,16 @@ def render_evidence_card(
     *,
     source_mode: str,
     source_used: str,
-    max_chars_per_section: int,
-    tables_only: bool,
-    section_filter: re.Pattern[str] | None,
+    max_chars_per_section: int = DEFAULT_STANDARD_CHARS,
+    tables_only: bool = False,
+    section_filter: re.Pattern[str] | None = None,
     note: str = "",
+    lossless: bool = False,
+    high_value_chars: int = DEFAULT_HIGH_VALUE_CHARS,
+    low_value_chars: int = DEFAULT_LOW_VALUE_CHARS,
+    uniform_budget: bool = False,
+    project_dir_hint: str = "<project_dir>",
+    truncated_out: list[dict[str, object]] | None = None,
 ) -> str:
     rid = cell(row, "record_id")
     lines = [
@@ -537,6 +603,10 @@ def render_evidence_card(
         f"- **source_mode**: `{source_mode}` | **source_used**: {source_used}",
         f"- **fetched_date**: {date.today().isoformat()}",
     ]
+    if lossless:
+        lines.append("- **card_tier**: `lossless_full_archive`")
+    elif source_mode in FULLTEXT_SOURCE_MODES:
+        lines.append(f"- **full_text_archive**: `_fulltext_cache/{rid}.full.md`")
     if note:
         lines.append(f"- **note**: {note}")
     if parsed.get("comment"):
@@ -554,7 +624,8 @@ def render_evidence_card(
     if headings_index:
         lines.append("## Detected Section Headings (PDF)")
         lines.append("")
-        for h in headings_index[:40]:
+        shown_headings = headings_index if lossless else headings_index[:50]
+        for h in shown_headings:
             lines.append(f"- {h}")
         lines.append("")
     elif sections:
@@ -569,7 +640,8 @@ def render_evidence_card(
     if table_anchors:
         lines.append("## Table Anchors (PDF)")
         lines.append("")
-        for ta in table_anchors[:30]:
+        shown_anchors = table_anchors if lossless else table_anchors[:40]
+        for ta in shown_anchors:
             lines.append(f"- {ta}")
         lines.append("")
 
@@ -577,7 +649,8 @@ def render_evidence_card(
     if figures:
         lines.append("## Figure Captions / Anchors")
         lines.append("")
-        for idx, fig in enumerate(figures[:25], start=1):
+        shown_figs = figures if lossless else figures[:35]
+        for idx, fig in enumerate(shown_figs, start=1):
             lines.append(f"- **Fig. {idx}**: {fig}")
         lines.append("")
 
@@ -589,27 +662,86 @@ def render_evidence_card(
             cap = str(tbl.get("caption") or f"Table {idx}")
             lines.append(f"### Table {idx}: {cap}")
             lines.append("")
-            lines.append(render_markdown_table(tbl.get("rows") or []))
+            lines.append(render_markdown_table(tbl.get("rows") or [], max_rows=None))
             lines.append("")
 
-    if not tables_only and sections:
-        lines.append("## Section Excerpts")
+    if (lossless or not tables_only) and sections:
+        lines.append("## Full Section Text" if lossless else "## Section Excerpts")
         lines.append("")
         for sec in sections:
             heading = str(sec.get("heading") or "")
-            if section_filter and not section_filter.search(heading):
+            if not lossless and section_filter and not section_filter.search(heading):
                 continue
-            body = "\n\n".join(str(p) for p in (sec.get("paragraphs") or []))
-            if not body:
+            full_body = "\n\n".join(str(p) for p in (sec.get("paragraphs") or []))
+            if not full_body:
                 continue
-            if len(body) > max_chars_per_section:
-                body = body[:max_chars_per_section].rstrip() + " ... [truncated]"
+            body = full_body
+            if not lossless:
+                role, budget = section_char_budget(
+                    heading,
+                    standard_chars=max_chars_per_section,
+                    high_value_chars=high_value_chars,
+                    low_value_chars=low_value_chars,
+                    uniform_budget=uniform_budget,
+                )
+                if budget > 0 and len(full_body) > budget:
+                    omitted = len(full_body) - budget
+                    hint = build_section_hint(heading)
+                    body = (
+                        full_body[:budget].rstrip()
+                        + f' ... [truncated {omitted:,} chars -> run: fetch_open_fulltext.py "{project_dir_hint}" '
+                        f'--records {rid} --show-section "{hint}" or read _fulltext_cache/{rid}.full.md]'
+                    )
+                    if truncated_out is not None:
+                        truncated_out.append(
+                            {
+                                "heading": heading,
+                                "role": role,
+                                "full_chars": len(full_body),
+                                "shown_chars": budget,
+                                "omitted_chars": omitted,
+                                "hint": hint,
+                            }
+                        )
             lines.append(f"### {heading}")
             lines.append("")
             lines.append(body)
             lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
+
+
+def extract_sections_from_markdown(md_text: str, pattern: re.Pattern[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    """Extract lossless matching sections/tables/abstract from a cached .full.md or .md card."""
+    matches: list[tuple[str, str]] = []
+    available: list[str] = []
+
+    h2_blocks = re.split(r"(?m)^(?=##\s+)", md_text)
+    for block in h2_blocks:
+        if not block.startswith("## "):
+            continue
+        first_nl = block.find("\n")
+        h2_title = (block[3:first_nl] if first_nl != -1 else block[3:]).strip()
+        h2_body = block[first_nl + 1 :].strip() if first_nl != -1 else ""
+        h2_low = h2_title.lower()
+
+        if h2_low == "abstract":
+            available.append("Abstract")
+            if pattern.search("Abstract"):
+                matches.append(("Abstract", h2_body))
+        elif h2_low.startswith("extracted tables") or h2_low in {"full section text", "section excerpts"}:
+            h3_blocks = re.split(r"(?m)^(?=###\s+)", h2_body)
+            for sub in h3_blocks:
+                if not sub.startswith("### "):
+                    continue
+                snl = sub.find("\n")
+                h3_title = (sub[4:snl] if snl != -1 else sub[4:]).strip()
+                h3_body = sub[snl + 1 :].strip() if snl != -1 else ""
+                available.append(h3_title)
+                if pattern.search(h3_title):
+                    matches.append((h3_title, h3_body))
+
+    return matches, available
 
 
 def normalize_doi(doi: str) -> str:
@@ -845,14 +977,36 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--max-chars-per-section",
         type=int,
-        default=3500,
-        help="Max characters emitted per section excerpt (default: 3500)",
+        default=DEFAULT_STANDARD_CHARS,
+        help=f"Max characters emitted per standard section excerpt (default: {DEFAULT_STANDARD_CHARS})",
+    )
+    parser.add_argument(
+        "--high-value-chars",
+        type=int,
+        default=DEFAULT_HIGH_VALUE_CHARS,
+        help=f"Max characters emitted for high-value method/experiment/ablation/limitation sections (default: {DEFAULT_HIGH_VALUE_CHARS})",
+    )
+    parser.add_argument(
+        "--low-value-chars",
+        type=int,
+        default=DEFAULT_LOW_VALUE_CHARS,
+        help=f"Max characters emitted for low-value intro/related-work/background sections (default: {DEFAULT_LOW_VALUE_CHARS})",
+    )
+    parser.add_argument(
+        "--uniform-budget",
+        action="store_true",
+        help="Disable role-adaptive section budgets and use --max-chars-per-section uniformly across all sections",
     )
     parser.add_argument("--tables-only", action="store_true", help="Emit metadata, outline, and tables without section prose")
     parser.add_argument(
         "--section-filter",
         default=None,
         help="Optional regex matching section headings to include in Section Excerpts",
+    )
+    parser.add_argument(
+        "--show-section",
+        default=None,
+        help="Regex matching section/table headings to print losslessly from <record_id>.full.md to stdout (fetches on demand if missing)",
     )
     parser.add_argument(
         "--update-screening-status",
@@ -889,20 +1043,88 @@ def main(argv: list[str] | None = None) -> int:
     sec_re = re.compile(args.section_filter, re.IGNORECASE) if args.section_filter else None
     headers = build_headers(args.mailto)
 
+    # On-demand lossless drill-down mode (--show-section "<regex>")
+    if args.show_section:
+        show_re = re.compile(args.show_section, re.IGNORECASE)
+        out_chunks: list[str] = []
+        matched_any = False
+        for row in targets:
+            rid = cell(row, "record_id") or "unknown"
+            full_card_path = cache_dir / f"{rid}.full.md"
+            card_path = cache_dir / f"{rid}.md"
+            if not full_card_path.is_file() and (args.force or not card_path.is_file()):
+                result = fetch_record_fulltext(
+                    row,
+                    local_pdf_dir=local_pdf_dir,
+                    headers=headers,
+                    timeout=args.timeout,
+                    mailto=args.mailto,
+                )
+                parsed = result["parsed"]
+                mode = str(result["source_mode"])
+                if mode in FULLTEXT_SOURCE_MODES:
+                    full_text = render_evidence_card(
+                        row,
+                        parsed,
+                        source_mode=mode,
+                        source_used=str(result["source_used"]),
+                        note=str(result["note"]),
+                        lossless=True,
+                    )
+                    full_card_path.write_text(full_text, encoding="utf-8")
+                card_text = render_evidence_card(
+                    row,
+                    parsed,
+                    source_mode=mode,
+                    source_used=str(result["source_used"]),
+                    max_chars_per_section=args.max_chars_per_section,
+                    tables_only=args.tables_only,
+                    section_filter=sec_re,
+                    note=str(result["note"]),
+                    lossless=False,
+                    high_value_chars=args.high_value_chars,
+                    low_value_chars=args.low_value_chars,
+                    uniform_budget=args.uniform_budget,
+                    project_dir_hint=str(project),
+                )
+                card_path.write_text(card_text, encoding="utf-8")
+
+            src_path = full_card_path if full_card_path.is_file() else card_path
+            if not src_path.is_file():
+                out_chunks.append(f"# {rid}: no cached card available\n")
+                continue
+            md_text = src_path.read_text(encoding="utf-8")
+            matches, available = extract_sections_from_markdown(md_text, show_re)
+            if matches:
+                matched_any = True
+                out_chunks.append(f"# {rid} ({src_path.name}) — matched {len(matches)} section(s)\n")
+                for heading, body in matches:
+                    out_chunks.append(f"## {heading}\n\n{body}\n")
+            else:
+                avail_preview = ", ".join(available[:20]) if available else "(none)"
+                out_chunks.append(
+                    f"# {rid} ({src_path.name}) — no sections matched /{args.show_section}/i\n"
+                    f"Available headings: {avail_preview}\n"
+                )
+        print("\n".join(out_chunks).rstrip())
+        return 0 if matched_any else 1
+
     manifest_entries: list[dict[str, object]] = []
     screening_changed = False
 
     for row in targets:
         rid = cell(row, "record_id") or "unknown"
         card_path = cache_dir / f"{rid}.md"
+        full_card_path = cache_dir / f"{rid}.full.md"
         if card_path.is_file() and not args.force:
-            manifest_entries.append(
-                {
-                    "record_id": rid,
-                    "status": "cached",
-                    "card_path": str(card_path),
-                }
-            )
+            entry: dict[str, object] = {
+                "record_id": rid,
+                "status": "cached",
+                "card_path": str(card_path),
+            }
+            if full_card_path.is_file():
+                entry["full_card_path"] = str(full_card_path)
+            manifest_entries.append(entry)
             continue
 
         result = fetch_record_fulltext(
@@ -914,6 +1136,21 @@ def main(argv: list[str] | None = None) -> int:
         )
         parsed = result["parsed"]
         mode = str(result["source_mode"])
+
+        full_written = False
+        if mode in FULLTEXT_SOURCE_MODES:
+            full_text = render_evidence_card(
+                row,
+                parsed,
+                source_mode=mode,
+                source_used=str(result["source_used"]),
+                note=str(result["note"]),
+                lossless=True,
+            )
+            full_card_path.write_text(full_text, encoding="utf-8")
+            full_written = True
+
+        truncated_sections: list[dict[str, object]] = []
         card_text = render_evidence_card(
             row,
             parsed,
@@ -923,6 +1160,12 @@ def main(argv: list[str] | None = None) -> int:
             tables_only=args.tables_only,
             section_filter=sec_re,
             note=str(result["note"]),
+            lossless=False,
+            high_value_chars=args.high_value_chars,
+            low_value_chars=args.low_value_chars,
+            uniform_budget=args.uniform_budget,
+            project_dir_hint=str(project),
+            truncated_out=truncated_sections,
         )
         card_path.write_text(card_text, encoding="utf-8")
 
@@ -933,18 +1176,19 @@ def main(argv: list[str] | None = None) -> int:
                 row["full_text_status"] = suggested
                 screening_changed = True
 
-        manifest_entries.append(
-            {
-                "record_id": rid,
-                "source_mode": mode,
-                "suggested_full_text_status": suggested,
-                "sections_count": len(parsed.get("sections") or []),
-                "tables_count": len(parsed.get("tables") or []),
-                "figures_count": len(parsed.get("figures") or []),
-                "card_path": str(card_path),
-                "note": str(result["note"]),
-            }
-        )
+        entry = {
+            "record_id": rid,
+            "source_mode": mode,
+            "suggested_full_text_status": suggested,
+            "sections_count": len(parsed.get("sections") or []),
+            "tables_count": len(parsed.get("tables") or []),
+            "figures_count": len(parsed.get("figures") or []),
+            "card_path": str(card_path),
+            "full_card_path": str(full_card_path) if full_written else "",
+            "truncated_sections": truncated_sections,
+            "note": str(result["note"]),
+        }
+        manifest_entries.append(entry)
 
     if screening_changed:
         write_csv_rows(sc_path, CSV_SCHEMAS["screening.csv"], screening)
@@ -953,6 +1197,12 @@ def main(argv: list[str] | None = None) -> int:
         "project_dir": str(project),
         "cache_dir": str(cache_dir),
         "fetched_as_of": date.today().isoformat(),
+        "budget_mode": "uniform" if args.uniform_budget else "role_adaptive",
+        "budgets": {
+            "high_value_chars": args.high_value_chars,
+            "standard_chars": args.max_chars_per_section,
+            "low_value_chars": args.low_value_chars,
+        },
         "optional_pdf_engine": detect_pdf_engine(),
         "summary": {
             "targeted": len(targets),
@@ -960,6 +1210,7 @@ def main(argv: list[str] | None = None) -> int:
             "abstract_only": sum(1 for e in manifest_entries if e.get("suggested_full_text_status") == "abstract_only"),
             "cached": sum(1 for e in manifest_entries if e.get("status") == "cached"),
             "unavailable": sum(1 for e in manifest_entries if e.get("source_mode") == "unavailable"),
+            "lossless_archives_written": sum(1 for e in manifest_entries if e.get("full_card_path")),
         },
         "records": manifest_entries,
     }

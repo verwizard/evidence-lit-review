@@ -159,8 +159,10 @@ class SkillSpecTests(unittest.TestCase):
             "scripts/init_review_project.py",
             "scripts/lit_search.py",
             "scripts/fetch_open_fulltext.py",
+            "scripts/plan_extract_batches.py",
             "scripts/upsert_records.py",
             "scripts/sync_derived.py",
+            "scripts/verify_numeric_grounding.py",
             "scripts/verify_citations.py",
             "scripts/review_lint.py",
             "scripts/migrate_v2_to_v3.py",
@@ -173,6 +175,7 @@ class SkillSpecTests(unittest.TestCase):
             "references/mini-example.md",
             "references/scripts-cli.md",
             "references/mcp-integration.md",
+            "references/map-reduce-protocol.md",
         ):
             self.assertIn(f"({ref_name})", skill_md, f"{ref_name} should be linked from SKILL.md")
             self.assertTrue((PACKAGE_ROOT / ref_name).is_file())

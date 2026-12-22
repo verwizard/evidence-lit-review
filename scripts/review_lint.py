@@ -1548,6 +1548,47 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
 
+    # 14. Numeric grounding report cross-gate (flag ungrounded quantitative claims as warnings)
+    num_rep_path = project / "numeric_grounding_report.json"
+    if num_rep_path.is_file():
+        try:
+            num_rep = json.loads(num_rep_path.read_text(encoding="utf-8"))
+            if isinstance(num_rep, dict):
+                findings = num_rep.get("ungrounded_findings")
+                if isinstance(findings, list):
+                    relevant_findings = [
+                        f
+                        for f in findings
+                        if isinstance(f, dict)
+                        and (
+                            not f.get("record_ids")
+                            or any(str(rid).strip() in keep_ids for rid in (f.get("record_ids") or []))
+                        )
+                    ]
+                    if relevant_findings:
+                        preview = "; ".join(
+                            f"{f.get('location')}: '{f.get('raw_token')}'"
+                            for f in relevant_findings[:5]
+                        )
+                        issues.append(
+                            {
+                                "severity": "warning",
+                                "file": "numeric_grounding_report.json",
+                                "message": (
+                                    f"numeric grounding report flagged {len(relevant_findings)} ungrounded number(s) "
+                                    f"on kept records (verify against _fulltext_cache/*.full.md): {preview}"
+                                ),
+                            }
+                        )
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            issues.append(
+                {
+                    "severity": "warning",
+                    "file": "numeric_grounding_report.json",
+                    "message": f"cannot parse numeric_grounding_report.json: {exc}",
+                }
+            )
+
     if metadata_path.exists() and isinstance(metadata, dict) and isinstance(metadata.get("ai_assistance_disclosure"), dict):
         record_verification_tool(metadata_path, "review_lint.py")
 

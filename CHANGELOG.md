@@ -4,6 +4,13 @@ All notable changes to `evidence-lit-review` (formerly `lit-review-v2`) will be 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-12-22
+
+### Added
+- **Dual-tier lossless + role-adaptive full-text caching & on-demand section drill-down (`scripts/fetch_open_fulltext.py`)**: Writes both a 100% lossless full-text archive (`_fulltext_cache/<record_id>.full.md`, zero table or section truncation) and a role-adaptive working card (`_fulltext_cache/<record_id>.md`, keeping tables intact with `12,000` chars for method/experiment/ablation/limitation sections, `1,800` chars for intro/related work, and `4,000` chars for standard sections, plus `--uniform-budget` opt-out); adds actionable `--show-section "<regex>"` drill-down hints and lossless section printout to stdout.
+- **Deterministic 4-tier numeric grounding verifier (`scripts/verify_numeric_grounding.py` + `scripts/review_lint.py` Section 14)**: Cross-checks empirical metrics across `evidence_table.csv` (`outcomes`, `key_findings`, `citable_claim`), non-coverage `claim_registry.csv` claims, and empirical `[N]`-cited sentences in `review_draft.md` against `_fulltext_cache/<record_id>.full.md`, filtering non-metric noise (years, locators, model/benchmark identifiers, small structural counts) and verifying across `exact`, `scaled_percent` (`92% ↔ 0.92`), `rounded`, and local-block `derived_delta_or_ratio` tiers; writes `numeric_grounding_report.json` (auto-surfaced as `warning` in `review_lint.py`; exits `1` only with `--fail-on-ungrounded`).
+- **Cross-host Map-Reduce batch planner, merger & 5-axis drift auditor (`scripts/plan_extract_batches.py` + `references/map-reduce-protocol.md`)**: Stratifies `>= 10`-paper reviews (or `--unextracted-only` incremental cohorts) by `(document_type, year)` into balanced 3–5 paper briefs and a backend-agnostic `_batches/batch_plan.json` task descriptor (ready for host subagents, sequential loops, and future external API batch runners); `--merge` upserts batch JSON outputs into `evidence_table.csv` via `upsert_records.upsert_table()` and writes `_batches/batch_drift_report.json` auditing missing extractions, route vocabulary drift/near-duplicates, cross-batch quality skew, late-batch depth fatigue, and truncated-section blind citations.
+
 ## [3.1.1] - 2026-12-22
 
 ### Added

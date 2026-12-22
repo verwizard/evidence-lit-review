@@ -7,3 +7,5 @@ citation_verification_report.json
 .test-tmp*/
 tmp*/
 _fulltext_cache/
+_batches/
+numeric_grounding_report.json

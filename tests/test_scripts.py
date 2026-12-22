@@ -16,7 +16,14 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from scripts import fetch_open_fulltext, lit_search, upsert_records, verify_citations
+from scripts import (
+    fetch_open_fulltext,
+    lit_search,
+    plan_extract_batches,
+    upsert_records,
+    verify_citations,
+    verify_numeric_grounding,
+)
 from scripts.review_lint import refs_in, scan_citations
 from scripts.schema import CSV_SCHEMAS, OPTIONAL_FILES, SCHEMA_VERSION, default_ai_disclosure
 
@@ -3202,6 +3209,568 @@ class V311PolishRegressionTests(unittest.TestCase):
         )
         self.assertEqual(match_ccf_conference_tier("Conference on Robot Learning", "conference")[0], "CCF-B")
         self.assertEqual(match_ccf_conference_tier("Robotics: Science and Systems", "conference")[0], "CCF-B")
+
+
+class AdaptiveFulltextAndDrilldownTests(unittest.TestCase):
+    def _sample_long_arxiv_html(self) -> str:
+        intro_text = "Intro background sentence. " * 140  # ~3,780 chars (> 1,800 low_value, < 4,000)
+        method_text = "Method algorithm formulation detail. " * 200  # ~7,400 chars (< 12,000 high_value, > 4,000)
+        ablation_text = "Ablation evaluation metric result 74.8% vs 53.2%. " * 300  # ~15,000 chars (> 12,000 high_value)
+        misc_text = "Additional engineering notes and hardware appendix. " * 110  # ~5,720 chars (> 4,000 standard)
+        return f"""<!doctype html>
+        <html><body>
+          <h1>Adaptive Dual-Tier Caching Test Paper</h1>
+          <div class="ltx_abstract"><p>We evaluate our approach and reach 74.8% accuracy.</p></div>
+          <h2>1 Introduction</h2>
+          <p>{intro_text}</p>
+          <h2>3 Proposed Method</h2>
+          <p>{method_text}</p>
+          <h3>4.3 Ablation Study</h3>
+          <p>{ablation_text} TAIL_MARKER_4_3_LOSSLESS</p>
+          <h2>5 Miscellaneous Notes</h2>
+          <p>{misc_text} TAIL_MARKER_MISC</p>
+          <figure class="ltx_table">
+            <figcaption>Table 1: Main benchmark scores.</figcaption>
+            <table>
+              <tr><th>Method</th><th>Score</th><th>Latency</th></tr>
+              <tr><td>Baseline</td><td>53.2</td><td>12.42</td></tr>
+              <tr><td>Ours</td><td>74.8</td><td>2.70</td></tr>
+            </table>
+          </figure>
+        </body></html>"""
+
+    def test_role_adaptive_budgets_dual_tier_lossless_archive_and_uniform_opt_out(self) -> None:
+        self.assertEqual(fetch_open_fulltext.classify_section_role("1 Introduction"), "low_value")
+        self.assertEqual(fetch_open_fulltext.classify_section_role("2 Related Work"), "low_value")
+        self.assertEqual(fetch_open_fulltext.classify_section_role("4.3 Ablation Study"), "high_value")
+        self.assertEqual(fetch_open_fulltext.classify_section_role("5 Limitations and Discussion"), "high_value")
+        self.assertEqual(fetch_open_fulltext.classify_section_role("6 Hardware Appendix"), "standard")
+
+        with temporary_directory() as directory:
+            proj = Path(directory) / "adaptive-ft"
+            create_fixture(proj)
+            write_csv(
+                proj,
+                "screening.csv",
+                [
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R01",
+                        "study_id": "S01",
+                        "title": "Adaptive Dual-Tier Caching Test Paper",
+                        "authors": "Alice Smith",
+                        "year": "2025",
+                        "venue": "ICML",
+                        "arxiv_id": "2502.99999",
+                        "final_decision": "keep",
+                    }
+                ],
+            )
+            html_bytes = self._sample_long_arxiv_html().encode("utf-8")
+
+            def fake_bytes(url: str, **kwargs):
+                if "arxiv.org/html/2502.99999" in url:
+                    return 200, html_bytes, "text/html; charset=utf-8", None
+                return 404, None, None, "not_found"
+
+            buf = io.StringIO()
+            with mock.patch.object(fetch_open_fulltext, "http_get_bytes", side_effect=fake_bytes), redirect_stdout(buf):
+                rc = fetch_open_fulltext.main([str(proj)])
+            self.assertEqual(rc, 0)
+            manifest = json.loads(buf.getvalue())
+            self.assertEqual(manifest["budget_mode"], "role_adaptive")
+            self.assertEqual(manifest["summary"]["lossless_archives_written"], 1)
+
+            card_text = (proj / "_fulltext_cache" / "R01.md").read_text(encoding="utf-8")
+            full_text = (proj / "_fulltext_cache" / "R01.full.md").read_text(encoding="utf-8")
+
+            # Lossless archive keeps every tail marker and zero truncation hints
+            self.assertIn("TAIL_MARKER_4_3_LOSSLESS", full_text)
+            self.assertIn("TAIL_MARKER_MISC", full_text)
+            self.assertNotIn("[truncated", full_text)
+
+            # Adaptive card: Method (~7.4k < 12k) is NOT truncated; Intro (~3.8k > 1.8k) and Ablation (~15k > 12k) ARE truncated with hints
+            trunc_headings = {t["heading"] for t in manifest["records"][0]["truncated_sections"]}
+            self.assertIn("1 Introduction", trunc_headings)
+            self.assertNotIn("3 Proposed Method", trunc_headings)
+            self.assertIn("4.3 Ablation Study", trunc_headings)
+            self.assertIn("5 Miscellaneous Notes", trunc_headings)
+            self.assertIn('--show-section "4.3"', card_text)
+            self.assertIn("R01.full.md", card_text)
+
+            # Uniform budget opt-out truncates Method (~7.4k > 4k)
+            buf_uni = io.StringIO()
+            with mock.patch.object(fetch_open_fulltext, "http_get_bytes", side_effect=fake_bytes), redirect_stdout(buf_uni):
+                rc_uni = fetch_open_fulltext.main([str(proj), "--force", "--uniform-budget"])
+            self.assertEqual(rc_uni, 0)
+            uni_manifest = json.loads(buf_uni.getvalue())
+            self.assertEqual(uni_manifest["budget_mode"], "uniform")
+            uni_truncs = {t["heading"] for t in uni_manifest["records"][0]["truncated_sections"]}
+            self.assertIn("3 Proposed Method", uni_truncs)
+
+    def test_show_section_prints_lossless_section_from_full_archive_and_handles_miss(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "show-sec"
+            create_fixture(proj)
+            write_csv(
+                proj,
+                "screening.csv",
+                [
+                    {
+                        **empty_row("screening.csv"),
+                        "record_id": "R01",
+                        "study_id": "S01",
+                        "title": "Adaptive Dual-Tier Caching Test Paper",
+                        "authors": "Alice Smith",
+                        "year": "2025",
+                        "venue": "ICML",
+                        "arxiv_id": "2502.99999",
+                        "final_decision": "keep",
+                    }
+                ],
+            )
+            html_bytes = self._sample_long_arxiv_html().encode("utf-8")
+
+            def fake_bytes(url: str, **kwargs):
+                if "arxiv.org/html/2502.99999" in url:
+                    return 200, html_bytes, "text/html; charset=utf-8", None
+                return 404, None, None, "not_found"
+
+            # First fetch on demand via --show-section directly
+            buf_hit = io.StringIO()
+            with mock.patch.object(fetch_open_fulltext, "http_get_bytes", side_effect=fake_bytes), redirect_stdout(buf_hit):
+                rc_hit = fetch_open_fulltext.main([str(proj), "--records", "R01", "--show-section", "4.3"])
+            self.assertEqual(rc_hit, 0)
+            out_hit = buf_hit.getvalue()
+            self.assertIn("TAIL_MARKER_4_3_LOSSLESS", out_hit)
+            self.assertNotIn("[truncated", out_hit)
+
+            # Non-matching regex exits 1 and lists available headings
+            buf_miss = io.StringIO()
+            with redirect_stdout(buf_miss):
+                rc_miss = fetch_open_fulltext.main([str(proj), "--records", "R01", "--show-section", "NonExistentXYZ"])
+            self.assertEqual(rc_miss, 1)
+            self.assertIn("Available headings:", buf_miss.getvalue())
+
+
+class VerifyNumericGroundingTests(unittest.TestCase):
+    def _build_cached_project(self, proj: Path) -> None:
+        create_fixture(proj)
+        cache_dir = proj / "_fulltext_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        (cache_dir / "R01.full.md").write_text(
+            "\n".join(
+                [
+                    "# R01: Grounded Evaluation Paper",
+                    "",
+                    "- **source_mode**: `arxiv_html` | **source_used**: https://arxiv.org/html/2502.11111",
+                    "",
+                    "## Extracted Tables (1)",
+                    "",
+                    "### Table 1: Main benchmark results",
+                    "",
+                    "| Method | Accuracy | F1 | Latency (s) | Corpus |",
+                    "| --- | --- | --- | --- | --- |",
+                    "| Baseline | 53.2 | 0.7379 | 12.42 | 66,581 |",
+                    "| Ours | 74.8 | 0.9200 | 2.70 | 66,581 |",
+                    "",
+                    "## Full Section Text",
+                    "",
+                    "### 4.2 Results",
+                    "",
+                    "Our method achieves 98.5% on LIBERO and 27.31% on hard OOD splits.",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    def test_four_tier_grounding_and_noise_filtering_zero_false_positives(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "grounding-ok"
+            self._build_cached_project(proj)
+            write_csv(
+                proj,
+                "evidence_table.csv",
+                [
+                    {
+                        **empty_row("evidence_table.csv"),
+                        "record_id": "R01",
+                        "ref_no": "[1]",
+                        "cite_key": "smith2025",
+                        "technical_route": "route-a",
+                        "outcomes": "Recall@5, F1, Latency (s)",
+                        "key_findings": (
+                            "In 2025 on 2WikiMultiHopQA with Qwen2.5-7B and π0.5 (Table 1, Sec. 4.2, top-20, 3跳, 5条路线), "
+                            "Ours reaches 74.8% (+21.6pt over Baseline 53.2%), 92% F1 (vs 73.8% rounded from 0.7379), "
+                            "4.6x speedup (12.42s -> 2.70s) across 6.7万 blocks, and 98.5% on LIBERO."
+                        ),
+                        "citable_claim": "Ours improves accuracy by +21.6pt to 74.8% with 4.6x lower latency [1].",
+                        "evidence_strength": "strong",
+                        "evidence_locator": "Sec. 4.2, Table 1",
+                        "methodological_quality": "high",
+                    }
+                ],
+            )
+            write_csv(
+                proj,
+                "claim_registry.csv",
+                [
+                    {
+                        **empty_row("claim_registry.csv"),
+                        "claim_id": "C01",
+                        "claim_type": "comparison",
+                        "claim": "Ours reaches 74.8% and 98.5% (+21.6pt gain, 92% F1) over Baseline [1].",
+                        "supporting_refs": "[1]",
+                        "confidence": "high",
+                        "partial_dependency": "none",
+                        "sensitivity_without_partial": "No partial dependence.",
+                        "evidence_locators": "[1] Table 1",
+                        "draft_section": "4",
+                    }
+                ],
+            )
+            (proj / "review_draft.md").write_text(
+                "# Review\n\n## 2. 检索与筛选方法\n\n共纳入 39 篇候选与 15 篇核心文献（覆盖率 100%）。\n\n"
+                "## 4. 实证结果\n\n在 6.7万 块语料上，Ours 在 Table 1 中达到 74.8% 与 92% F1，耗时 2.70s（较 12.42s 提速 4.6倍），在困难子集为 27.31% [1]。\n",
+                encoding="utf-8",
+            )
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = verify_numeric_grounding.main([str(proj), "--fail-on-ungrounded"])
+            self.assertEqual(rc, 0, buf.getvalue())
+            report = json.loads(buf.getvalue())
+            self.assertEqual(report["status"], "pass")
+            self.assertEqual(report["summary"]["ungrounded"], 0)
+            tiers = report["summary"]["grounded_by_tier"]
+            self.assertGreater(tiers["exact"], 0)
+            self.assertGreater(tiers["scaled_percent"], 0)
+            self.assertGreater(tiers["derived_delta_or_ratio"], 0)
+            meta = json.loads((proj / "metadata.json").read_text(encoding="utf-8"))
+            self.assertIn("verify_numeric_grounding.py", meta["ai_assistance_disclosure"]["verification_tools_run"])
+
+    def test_catches_five_injected_micro_hallucinations_and_links_review_lint_warning(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "grounding-redteam"
+            self._build_cached_project(proj)
+            write_csv(
+                proj,
+                "evidence_table.csv",
+                [
+                    {
+                        **empty_row("evidence_table.csv"),
+                        "record_id": "R01",
+                        "ref_no": "[1]",
+                        "cite_key": "smith2025",
+                        "technical_route": "route-a",
+                        "datasets": "LIBERO",
+                        "method": "Dual-tier cached retrieval",
+                        "comparators": "Baseline",
+                        "outcomes": "Accuracy, Latency",
+                        "key_findings": "Ours reaches 74.1% accuracy with +33.7pt gain and latency 18.42s.",
+                        "limitations": "Single benchmark.",
+                        "review_relevance": "Core study",
+                        "evidence_strength": "strong",
+                        "evidence_direction": "supportive",
+                        "evidence_checked": "Full text checked.",
+                        "evidence_locator": "Sec. 4.2, Table 1",
+                        "methodological_quality": "high",
+                        "comparison_validity": "comparable",
+                        "citable_claim": "Micro-hallucination test row.",
+                    }
+                ],
+            )
+            write_csv(
+                proj,
+                "claim_registry.csv",
+                [
+                    {
+                        **empty_row("claim_registry.csv"),
+                        "claim_id": "C01",
+                        "claim_type": "comparison",
+                        "claim": "Ours reaches 95.8% on LIBERO [1].",
+                        "supporting_refs": "[1]",
+                        "boundary_conditions": "LIBERO only",
+                        "confidence": "high",
+                        "partial_dependency": "none",
+                        "sensitivity_without_partial": "Unchanged without partial.",
+                        "evidence_locators": "[1] Sec. 4.2",
+                        "draft_section": "4",
+                    }
+                ],
+            )
+            (proj / "review_draft.md").write_text(
+                "# Review\n\n## 2.1 AI Assistance Disclosure\n\nThis targeted evidence review used AI assistance; human_verification_status is pending.\n\n"
+                "## 4. Results\n\nOn hard splits, Ours achieves 29.31% accuracy [1].\n\n## References\n\n[1] Smith (2025).\n",
+                encoding="utf-8",
+            )
+
+            # Default mode returns exit 0 with status='warning'
+            buf_def = io.StringIO()
+            with redirect_stdout(buf_def):
+                rc_def = verify_numeric_grounding.main([str(proj)])
+            self.assertEqual(rc_def, 0)
+            rep = json.loads(buf_def.getvalue())
+            self.assertEqual(rep["status"], "warning")
+            caught_tokens = {f["raw_token"] for f in rep["ungrounded_findings"]}
+            for expected_tok in ("74.1%", "+33.7pt", "18.42s", "95.8%", "29.31%"):
+                self.assertIn(expected_tok, caught_tokens)
+
+            # --fail-on-ungrounded returns exit 1
+            with redirect_stdout(io.StringIO()):
+                rc_fail = verify_numeric_grounding.main([str(proj), "--fail-on-ungrounded"])
+            self.assertEqual(rc_fail, 1)
+
+            # review_lint.py surfaces numeric_grounding_report.json as a warning (not error)
+            lint_res = subprocess.run(
+                [sys.executable, str(PACKAGE_ROOT / "scripts" / "review_lint.py"), str(proj)],
+                cwd=PACKAGE_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            lint_rep = json.loads(lint_res.stdout)
+            num_issues = [i for i in lint_rep["issues"] if i["file"] == "numeric_grounding_report.json"]
+            self.assertEqual(len(num_issues), 1)
+            self.assertEqual(num_issues[0]["severity"], "warning")
+            self.assertIn("5 ungrounded number(s)", num_issues[0]["message"])
+
+    def test_skips_uncached_and_unavailable_cards_without_false_alarms(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "grounding-skip"
+            create_fixture(proj)
+            cache_dir = proj / "_fulltext_cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "R01.md").write_text(
+                "# R01: Unavailable Paywalled Paper\n\n- **source_mode**: `unavailable` | **source_used**: none\n",
+                encoding="utf-8",
+            )
+            write_csv(
+                proj,
+                "evidence_table.csv",
+                [
+                    {
+                        **empty_row("evidence_table.csv"),
+                        "record_id": "R01",
+                        "ref_no": "[1]",
+                        "key_findings": "Abstract notes 88.4% precision on private dataset.",
+                        "evidence_strength": "partial",
+                    }
+                ],
+            )
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = verify_numeric_grounding.main([str(proj), "--fail-on-ungrounded"])
+            self.assertEqual(rc, 0)
+            rep = json.loads(buf.getvalue())
+            self.assertEqual(rep["summary"]["records_skipped_no_cache"], 1)
+            self.assertEqual(rep["summary"]["ungrounded"], 0)
+
+
+class PlanExtractBatchesTests(unittest.TestCase):
+    def _make_ten_paper_project(self, proj: Path) -> None:
+        create_fixture(proj, include_evidence=False, include_reference_map=False)
+        sc_rows = []
+        for idx in range(1, 11):
+            rid = f"R{idx:02d}"
+            sc_rows.append(
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": rid,
+                    "study_id": f"S{idx:02d}",
+                    "title": f"Empirical Study {idx} on Graph Retrieval",
+                    "authors": f"Author {idx}",
+                    "year": str(2024 + (idx % 3)),
+                    "venue": "ICML" if idx % 2 == 0 else "arXiv",
+                    "document_type": "conference paper" if idx % 2 == 0 else "preprint",
+                    "full_text_status": "full_text",
+                    "pass_a_decision": "keep",
+                    "pass_b_decision": "keep",
+                    "final_decision": "keep",
+                }
+            )
+        write_csv(proj, "screening.csv", sc_rows)
+        cache_dir = proj / "_fulltext_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        # Put a truncated section marker in R01.md
+        (cache_dir / "R01.md").write_text(
+            '# R01: Study 1\n\n## Section Excerpts\n\n### 4.3 Ablation Study\n\n'
+            'Short text ... [truncated 2,500 chars -> run: fetch_open_fulltext.py "proj" --records R01 --show-section "4.3" or read _fulltext_cache/R01.full.md]\n',
+            encoding="utf-8",
+        )
+
+    def test_plan_stratification_backend_agnostic_descriptor_and_unextracted_only(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "batch-plan"
+            self._make_ten_paper_project(proj)
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = plan_extract_batches.main(
+                    [str(proj), "--plan", "--batch-size", "4", "--routes", "ppr-memory-graph,community-graph"]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertEqual(plan["runner_contract"], "evidence-lit-review-map-reduce-v1")
+            self.assertEqual(plan["total_targeted"], 10)
+            self.assertEqual(plan["batch_count"], 3)
+            self.assertEqual(plan["locked_routes"], ["ppr-memory-graph", "community-graph"])
+
+            # Verify every batch descriptor exposes backend-agnostic API runner fields
+            all_assigned: list[str] = []
+            for b in plan["batches"]:
+                for key in ("batch_id", "record_ids", "brief_path", "input_cards", "output_json", "required_columns", "enum_constraints"):
+                    self.assertIn(key, b)
+                self.assertTrue(Path(b["brief_path"]).is_file())
+                all_assigned.extend(b["record_ids"])
+            self.assertEqual(len(set(all_assigned)), 10)
+
+            # R01 brief includes the truncated-section drill-down hint
+            r01_brief = next(Path(b["brief_path"]).read_text(encoding="utf-8") for b in plan["batches"] if "R01" in b["record_ids"])
+            self.assertIn('--show-section "4.3"', r01_brief)
+
+            # Pre-populate 6 rows in evidence_table.csv and verify --unextracted-only plans only the remaining 4
+            write_csv(
+                proj,
+                "evidence_table.csv",
+                [
+                    {
+                        **empty_row("evidence_table.csv"),
+                        "record_id": f"R{i:02d}",
+                        "method": f"Method {i}",
+                        "key_findings": f"Finding {i}",
+                    }
+                    for i in range(1, 7)
+                ],
+            )
+            buf_inc = io.StringIO()
+            with redirect_stdout(buf_inc):
+                rc_inc = plan_extract_batches.main([str(proj), "--plan", "--batch-size", "4", "--unextracted-only"])
+            self.assertEqual(rc_inc, 0)
+            plan_inc = json.loads(buf_inc.getvalue())
+            self.assertEqual(plan_inc["total_targeted"], 4)
+            self.assertEqual(plan_inc["batch_count"], 1)
+
+    def test_merge_upserts_and_triggers_all_five_cross_batch_drift_checks(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "batch-merge-drift"
+            self._make_ten_paper_project(proj)
+
+            with redirect_stdout(io.StringIO()):
+                plan_extract_batches.main(
+                    [str(proj), "--plan", "--batch-size", "4", "--routes", "ppr-memory-graph,community-graph"]
+                )
+            plan = json.loads((proj / "_batches" / "batch_plan.json").read_text(encoding="utf-8"))
+
+            # Ensure R01 (which has a truncated Sec. 4.3 marker) is placed in b1's card path or write truncated card for b1[0]
+            b1 = plan["batches"][0]
+            trunc_rid = b1["record_ids"][0]
+            (proj / "_fulltext_cache" / f"{trunc_rid}.md").write_text(
+                f'# {trunc_rid}: Study\n\n## Section Excerpts\n\n### 4.3 Ablation Study\n\n'
+                f'Short text ... [truncated 2,500 chars -> run: fetch_open_fulltext.py "proj" --records {trunc_rid} --show-section "4.3" or read _fulltext_cache/{trunc_rid}.full.md]\n',
+                encoding="utf-8",
+            )
+            b1_rows = []
+            for rid in b1["record_ids"]:
+                b1_rows.append(
+                    {
+                        "record_id": rid,
+                        "technical_route": "ppr-memory-graph",
+                        "method": "Detailed graph indexing architecture with multi-hop propagation and calibrated reranking. " * 4,
+                        "key_findings": "Achieves 74.8% recall and 48.6% F1 on MuSiQue under controlled 1000-question protocol. " * 4,
+                        "limitations": "Offline extraction cost scales linearly with corpus passages and depends on strong LLM. " * 3,
+                        "evidence_strength": "strong",
+                        "evidence_locator": "Sec. 4.3, Table 2" if rid == trunc_rid else "Sec. 4.1, Table 1",
+                        "methodological_quality": "high",
+                    }
+                )
+            Path(b1["output_json"]).write_text(json.dumps(b1_rows, indent=2), encoding="utf-8")
+
+            # Batch 2: all moderate (0% high -> triggers quality skew), near-duplicate unregistered route ("ppr-memory-graphs"),
+            # and very short fatigued prose (<50% of median depth), plus omit batch 3 (triggers missing extraction)
+            b2 = plan["batches"][1]
+            b2_rows = []
+            for rid in b2["record_ids"]:
+                b2_rows.append(
+                    {
+                        "record_id": rid,
+                        "technical_route": "ppr-memory-graphs",
+                        "method": "Short method.",
+                        "key_findings": "Short result.",
+                        "limitations": "Short limit.",
+                        "evidence_strength": "strong",
+                        "evidence_locator": "Sec. 3.1",
+                        "methodological_quality": "moderate",
+                    }
+                )
+            Path(b2["output_json"]).write_text(json.dumps(b2_rows, indent=2), encoding="utf-8")
+
+            # Dry-run merge validates without mutating evidence_table.csv
+            buf_dry = io.StringIO()
+            with redirect_stdout(buf_dry):
+                rc_dry = plan_extract_batches.main([str(proj), "--merge", "--strict-enums", "--dry-run"])
+            self.assertEqual(rc_dry, 0, buf_dry.getvalue())
+            with (proj / "evidence_table.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                self.assertEqual(len(list(csv.DictReader(handle))), 0)
+
+            # Live merge upserts rows and triggers all 5 drift checks
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = plan_extract_batches.main([str(proj), "--merge", "--strict-enums"])
+            self.assertEqual(rc, 0, buf.getvalue())
+            res = json.loads(buf.getvalue())
+            self.assertEqual(res["upsert_summary"]["inserted"], len(b1_rows) + len(b2_rows))
+
+            checks_triggered = {w["check"] for w in res["drift_audit"]["warnings"]}
+            self.assertIn("missing_extractions", checks_triggered)
+            self.assertIn("route_vocabulary_drift", checks_triggered)
+            self.assertIn("route_near_duplicates", checks_triggered)
+            self.assertIn("quality_rating_skew", checks_triggered)
+            self.assertIn("extraction_fatigue", checks_triggered)
+            self.assertIn("truncated_section_citations", checks_triggered)
+
+    def test_audit_only_synthesizes_virtual_batches_on_clean_project(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "audit-only"
+            create_fixture(proj)
+            write_csv(
+                proj,
+                "evidence_table.csv",
+                [
+                    {
+                        **empty_row("evidence_table.csv"),
+                        "record_id": "R01",
+                        "ref_no": "[1]",
+                        "technical_route": "route-a",
+                        "method": "Structured retrieval pipeline with verified anchors.",
+                        "key_findings": "Reaches 74.8% recall on benchmark.",
+                        "limitations": "Single benchmark.",
+                        "evidence_strength": "strong",
+                        "evidence_locator": "Sec. 4.1",
+                        "methodological_quality": "high",
+                    }
+                ],
+            )
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = plan_extract_batches.main([str(proj), "--audit-only"])
+            self.assertEqual(rc, 0)
+            rep = json.loads(buf.getvalue())
+            self.assertEqual(rep["status"], "pass")
+            self.assertTrue((proj / "_batches" / "batch_drift_report.json").is_file())
+
+    def test_merge_fails_cleanly_when_no_batch_json_files_exist(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "merge-empty"
+            self._make_ten_paper_project(proj)
+            with redirect_stdout(io.StringIO()):
+                plan_extract_batches.main([str(proj), "--plan"])
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = plan_extract_batches.main([str(proj), "--merge"])
+            self.assertEqual(rc, 1)
+            self.assertEqual(json.loads(buf.getvalue())["status"], "error")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
-# Script CLI Reference (v3.1)
+# Script CLI Reference (v3.2)
 
-All 8 helper scripts use **100% Python standard library** (`Python >= 3.8`, zero mandatory third-party packages; `fetch_open_fulltext.py` optionally detects local `pymupdf`/`pypdf`/`pdfplumber` for PDF parsing) and run from any working directory via `<skill_dir>/scripts/<script_name>.py`. Skip these scripts for short inline `<5`-paper questions that do not need a persisted project folder.
+All 10 helper scripts use **100% Python standard library** (`Python >= 3.8`, zero mandatory third-party packages; `fetch_open_fulltext.py` optionally detects local `pymupdf`/`pypdf`/`pdfplumber` for PDF parsing) and run from any working directory via `<skill_dir>/scripts/<script_name>.py`. Skip these scripts for short inline `<5`-paper questions that do not need a persisted project folder.
 
 ## 1. Initialize a blank v3 project (`init_review_project.py`)
 
@@ -100,7 +100,7 @@ python "<skill_dir>/scripts/migrate_v2_to_v3.py" "<v2_project_dir>" \
 
 - Backfills bibliographic fields from `v2` `evidence_table.csv` into `screening.csv`, extracts `arxiv_id`/`openreview_id`, trims `evidence_table.csv` to 21 columns, upgrades `search_log.csv`/`comparison_matrix.csv`/`bibliometrics.csv`, deletes obsolete `claim_confidence.csv`, normalizes legacy enums (`higher` → `high`), adds `schema_version: "3.0"` + `ai_assistance_disclosure`, and runs `sync_derived.py`.
 
-## 7. Fetch open full text & extract structured tables (`fetch_open_fulltext.py`)
+## 7. Fetch dual-tier open full text & extract structured tables (`fetch_open_fulltext.py`)
 
 ```bash
 python "<skill_dir>/scripts/fetch_open_fulltext.py" "<project_dir>" \
@@ -108,15 +108,20 @@ python "<skill_dir>/scripts/fetch_open_fulltext.py" "<project_dir>" \
   [--all-candidates] \
   [--local-pdf-dir "<pdf_folder>"] \
   [--output-dir "<cache_dir>"] \
-  [--max-chars-per-section 3500] \
+  [--max-chars-per-section 4000] \
+  [--high-value-chars 12000] \
+  [--low-value-chars 1800] \
+  [--uniform-budget] \
   [--tables-only] \
   [--section-filter "experiment|result|ablation|limitation"] \
+  [--show-section "4.3|Ablation"] \
   [--update-screening-status] \
   [--force]
 ```
 
-- Resolves kept papers (or `--records` / `--all-candidates`) through a stdlib-first cascade: local PDF (`--local-pdf-dir`) → official `arxiv.org/html/<id>` (100% stdlib `HTMLParser` extracting section outlines, figure-scoped Markdown tables, figure captions, and bounded section excerpts) → open PDFs (ACL Anthology, OpenReview, arXiv PDF via optional installed `fitz`/`pypdf`/`PyPDF2`/`pdfplumber`) → arXiv API abstract/comment fallback → Crossref/OpenAlex official abstract fallback for non-arXiv paywalled DOIs (`source_mode: "doi_abstract"`).
-- Writes per-paper Markdown cards to `<project_dir>/_fulltext_cache/<record_id>.md` plus `manifest.json`, and optionally fills `not_checked` `full_text_status` entries in `screening.csv` (`--update-screening-status`).
+- Resolves kept papers (or `--records` / `--all-candidates`) through a stdlib-first cascade: local PDF (`--local-pdf-dir`) → official `arxiv.org/html/<id>` (100% stdlib `HTMLParser` extracting section outlines, lossless figure-scoped Markdown tables, figure captions, and section prose) → open PDFs (ACL Anthology, OpenReview, arXiv PDF via optional installed `fitz`/`pypdf`/`PyPDF2`/`pdfplumber`) → arXiv API abstract/comment fallback → Crossref/OpenAlex official abstract fallback for non-arXiv paywalled DOIs (`source_mode: "doi_abstract"`).
+- Writes dual-tier caches for every full-text source: `<project_dir>/_fulltext_cache/<record_id>.full.md` (100% lossless archive) and `<record_id>.md` (role-adaptive working card: `12,000` chars for method/experiment/ablation/limitation sections, `1,800` chars for intro/related work, `4,000` chars for standard sections, with inline `--show-section` drill-down hints whenever a section exceeds budget), plus `manifest.json`.
+- `--show-section "<regex>"`: prints matching section(s) or table(s) losslessly from `<record_id>.full.md` directly to stdout (fetching on demand if absent).
 
 ## 8. Schema-validated JSON/JSONL incremental upsert (`upsert_records.py`)
 
@@ -132,3 +137,35 @@ python "<skill_dir>/scripts/upsert_records.py" "<project_dir>" \
 
 - Upserts JSON objects, arrays, `{"rows": [...]}` wrappers, or JSONL lines into any of the 10 `v3.0` CSV tables by canonical primary key, preserving untouched columns during partial-patch updates.
 - Rejects typos in column names by default, validates controlled-vocabulary enums (`--strict-enums` fails on invalid values), and writes canonical UTF-8-BOM (`utf-8-sig`) CSV cleanly on Windows/macOS/Linux.
+
+## 9. Map-Reduce batch planner, merger & cross-batch drift auditor (`plan_extract_batches.py`)
+
+```bash
+# Map: stratify >=10 kept papers into balanced 3-5 paper briefs + backend-agnostic batch_plan.json
+python "<skill_dir>/scripts/plan_extract_batches.py" "<project_dir>" \
+  --plan [--batch-size 4] [--routes "route-1,route-2"] [--unextracted-only]
+
+# Reduce: upsert _batches/batch_*_evidence.json into evidence_table.csv + run 5 cross-batch drift checks
+python "<skill_dir>/scripts/plan_extract_batches.py" "<project_dir>" \
+  --merge [--strict-enums] [--dry-run]
+
+# Audit-only: run the 5 drift checks on an existing project without writing CSV
+python "<skill_dir>/scripts/plan_extract_batches.py" "<project_dir>" --audit-only
+```
+
+- Stratifies targets by `(document_type, year)` and emits `_batches/batch_plan.json` (backend-agnostic task descriptor compatible with host subagents, single-agent loops, and future external API runners) plus per-batch `_batches/batch_NN_brief.md` files.
+- `--merge` / `--audit-only` writes `_batches/batch_drift_report.json` flagging missing extractions, route vocabulary drift or near-duplicates (`SequenceMatcher >= 0.78`), cross-batch `methodological_quality` skew (`100%` vs `0%` `high`), late-batch analytical depth fatigue (`<50%` of project median), and `strong` locators referencing truncated sections in `<record_id>.md`.
+
+## 10. Deterministic numeric grounding verifier (`verify_numeric_grounding.py`)
+
+```bash
+python "<skill_dir>/scripts/verify_numeric_grounding.py" "<project_dir>" \
+  [--cache-dir "<cache_dir>"] \
+  [--records R01,R02] \
+  [--output "<report_json_path>"] \
+  [--fail-on-ungrounded]
+```
+
+- Cross-checks quantitative metrics across `evidence_table.csv` (`outcomes`, `key_findings`, `citable_claim`), non-coverage `claim_registry.csv` claims, and empirical `[N]`-cited sentences in `review_draft.md` against `_fulltext_cache/<record_id>.full.md` (falling back to `<record_id>.md`; skipping uncached records).
+- Strips non-metric noise (citations, section/table/page locators, calendar years, model/benchmark names, small structural integers) and matches across 4 tiers: `exact`, `scaled_percent` (`92% ↔ 0.92`), `rounded`, and local-block `derived_delta_or_ratio` (same table row/column, paragraph, or sentence).
+- Writes `numeric_grounding_report.json` (auto-cross-checked as `warning` by `review_lint.py` Section 14) and exits `0` by default (`1` only when `--fail-on-ungrounded` is specified and ungrounded numbers remain).

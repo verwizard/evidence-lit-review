@@ -4437,5 +4437,127 @@ class CoCitationSentinelAndStatusTests(unittest.TestCase):
             self.assertTrue(len(st["tables"]["screening.csv"]["sha256"]) == 16)
 
 
+class V331DogfoodingRegressionTests(unittest.TestCase):
+    def test_gbt7714_published_venue_precedes_arxiv_id(self) -> None:
+        j_tag, _ = sync_derived._infer_gbt_type_and_online(
+            "journal paper", "journal", "Advances in Space Research",
+            "10.1016/j.asr.2023.03.036", "2203.04275", "", "https://doi.org/10.1016/j.asr.2023.03.036", "",
+            profile="2025",
+        )
+        c_tag, _ = sync_derived._infer_gbt_type_and_online(
+            "conference paper", "conference", "2022 IEEE Aerospace Conference",
+            "10.1109/AERO53065.2022.9843439", "2110.03101", "", "https://doi.org/10.1109/AERO53065.2022.9843439", "",
+            profile="2025",
+        )
+        pp_tag, _ = sync_derived._infer_gbt_type_and_online(
+            "preprint", "preprint", "arXiv",
+            "10.48550/arXiv.2612.07141", "2612.07141", "", "https://arxiv.org/abs/2612.07141", "",
+            profile="2025",
+        )
+        self.assertEqual(j_tag, "J/OL")
+        self.assertEqual(c_tag, "C/OL")
+        self.assertEqual(pp_tag, "PP/OL")
+
+    def test_review_lint_prisma_domain_entity_and_markdown_hash_section_heading(self) -> None:
+        # PRISMA satellite/mission imagery should not trigger false systematic-review errors
+        self.assertIsNone(
+            review_lint.has_unnegated_systematic_claim(
+                "同时，[1] 在 25 张 PRISMA 真实在轨影像上评估了泛化误差。Evaluated on PRISMA satellite imagery."
+            )
+        )
+        # Genuine unnegated PRISMA systematic review claim must still be caught
+        self.assertIsNotNone(
+            review_lint.has_unnegated_systematic_claim(
+                "We followed the PRISMA 2020 flow diagram to screen all databases."
+            )
+        )
+        # Leading Markdown '#' markers in draft_section should match clean headings
+        headings = ["5.1 源域可达泛化增益", "5.2 SPEED+ 跨文献可比性"]
+        self.assertTrue(review_lint.draft_mentions_section("### 5.1 源域可达泛化增益", headings))
+        self.assertTrue(review_lint.draft_mentions_section("## 5.2", headings))
+
+    def test_numeric_grounding_hex_hash_leading_dot_and_glued_percent(self) -> None:
+        # Hex commit hashes must not leak stray candidate numbers
+        cands = verify_numeric_grounding.extract_candidate_numbers(
+            "Official release commit `985d351f270b563794e360998c7b63c2ca593def` achieved .069 pose score and 34.7% reduction."
+        )
+        vals = {round(c.value, 4) for c in cands}
+        self.assertIn(0.069, vals)
+        self.assertIn(34.7, vals)
+        self.assertNotIn(985.0, vals)
+        self.assertNotIn(351.0, vals)
+        self.assertNotIn(563794.0, vals)
+
+        # Source extraction must parse both leading-dot decimals (.069) and PDF-glued percentages (of34.7%overthe)
+        src_nums = verify_numeric_grounding.extract_numbers_from_raw_block(
+            "Table II reports .069 and .087 on holdout; ablation shows an improvement of34.7%overthe baseline."
+        )
+        self.assertIn(0.069, src_nums)
+        self.assertIn(0.087, src_nums)
+        self.assertIn(34.7, src_nums)
+
+    def test_fetch_open_fulltext_splits_roman_numeral_pdf_headings(self) -> None:
+        pages = [
+            "Title of Paper\nI. INTRODUCTION\nIntro text here.\nII. METHODOLOGY\nMethod details with equation 1.",
+            "III. EXPERIMENTAL RESULTS\nResults on SPEED+ Lightbox 0.069.\nIV. CONCLUSION\nSummary text.",
+        ]
+        structured = fetch_open_fulltext.structure_pdf_pages(pages)
+        sec_headings = [s["heading"] for s in structured["sections"]]
+        self.assertTrue(any("I. INTRODUCTION" in h for h in sec_headings))
+        self.assertTrue(any("II. METHODOLOGY" in h for h in sec_headings))
+        self.assertTrue(any("III. EXPERIMENTAL RESULTS" in h for h in sec_headings))
+        self.assertEqual(fetch_open_fulltext.classify_section_role("II. METHODOLOGY (p. 1)"), "high_value")
+        self.assertEqual(fetch_open_fulltext.classify_section_role("I. INTRODUCTION (p. 1)"), "low_value")
+
+    def test_lit_search_openalex_citations_sort_uses_relevance_pool_then_local_rerank(self) -> None:
+        captured_urls: list[str] = []
+
+        def fake_http(url: str, *, headers: dict, timeout: float = 20.0, **kwargs: object):
+            captured_urls.append(url)
+            payload = {
+                "meta": {"count": 2},
+                "results": [
+                    {
+                        "id": "https://openalex.org/W1",
+                        "title": "Relevant Low Cited Paper",
+                        "publication_year": 2025,
+                        "cited_by_count": 12,
+                        "doi": "https://doi.org/10.1000/low.1",
+                        "authorships": [{"author": {"display_name": "Alice Smith"}}],
+                        "primary_location": {"source": {"display_name": "Journal A", "type": "journal"}},
+                    },
+                    {
+                        "id": "https://openalex.org/W2",
+                        "title": "Relevant High Cited Paper",
+                        "publication_year": 2024,
+                        "cited_by_count": 250,
+                        "doi": "https://doi.org/10.1000/high.2",
+                        "authorships": [{"author": {"display_name": "Bob Jones"}}],
+                        "primary_location": {"source": {"display_name": "Journal B", "type": "journal"}},
+                    },
+                ],
+            }
+            return 200, json.dumps(payload), None
+
+        with mock.patch.object(lit_search, "http_get_text", side_effect=fake_http):
+            items, total, err = lit_search.search_openalex(
+                "spacecraft monocular pose",
+                start_year=2022,
+                end_year=2026,
+                max_results=5,
+                sort_by="citations",
+                headers={},
+                mailto=None,
+                timeout=5.0,
+            )
+        self.assertIsNone(err)
+        self.assertEqual(total, 2)
+        # Must NOT send global cited_by_count:desc to OpenAlex; instead rerank relevance pool locally
+        self.assertTrue(captured_urls and "sort=cited_by_count" not in captured_urls[0])
+        self.assertIn("per-page=25", captured_urls[0])
+        self.assertEqual(items[0]["title"], "Relevant High Cited Paper")
+        self.assertEqual(items[1]["title"], "Relevant Low Cited Paper")
+
+
 if __name__ == "__main__":
     unittest.main()

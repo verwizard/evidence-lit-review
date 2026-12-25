@@ -264,14 +264,13 @@ def search_openalex(
         filters.append(f"from_publication_date:{start_year}-01-01")
     if end_year:
         filters.append(f"to_publication_date:{end_year}-12-31")
+    fetch_limit = min(100, max(25, max_results * 3)) if sort_by == "citations" else max(1, min(50, max_results))
     params: dict[str, str] = {
         "search": query,
-        "per-page": str(max(1, min(50, max_results))),
+        "per-page": str(fetch_limit),
     }
     if filters:
         params["filter"] = ",".join(filters)
-    if sort_by == "citations":
-        params["sort"] = "cited_by_count:desc"
     params = _oa_params(params, mailto)
 
     url = f"{OPENALEX_WORKS_URL}?{urllib.parse.urlencode(params)}"
@@ -284,6 +283,8 @@ def search_openalex(
         return [], None, f"json_error: {exc}"
     total_hits = (payload.get("meta") or {}).get("count")
     items = [p for w in (payload.get("results") or []) if (p := parse_openalex_work(w))]
+    if sort_by == "citations":
+        items.sort(key=lambda it: int(it.get("cited_by_count") or 0), reverse=True)
     return items[:max_results], total_hits, None
 
 

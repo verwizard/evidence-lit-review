@@ -4,6 +4,18 @@ All notable changes to `evidence-lit-review` (formerly `lit-review-v2`) will be 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.1] - 2026-12-25
+
+### Fixed
+- **GB/T 7714—2025 published venue precedence (`scripts/sync_derived.py`)**: Prioritized formal `document_type` / `venue_type` (`journal` → `[J/OL]`, `conference` → `[C/OL]`, `thesis` → `[D/OL]`, `book` → `[M/OL]`) over co-existing historical `arxiv_id` values so peer-reviewed papers retaining an arXiv ID are no longer mistagged as `[PP/OL]`.
+- **Domain-entity PRISMA exemption & Markdown `#` heading normalization (`scripts/review_lint.py`)**: Exempted domain-specific `PRISMA` mission/satellite/imagery entities (e.g., `PRISMA25`, `PRISMA satellite`, `PRISMA 真实在轨影像`) from false systematic-review claim errors while preserving strict catching of unnegated PRISMA systematic-review claims; stripped leading Markdown `#` markers when matching `claim_registry.csv` `draft_section` values against `review_draft.md` headings.
+- **Hex-hash noise masking, leading-dot decimals & PDF-glued percentages (`scripts/verify_numeric_grounding.py`)**: Masked 7–40 character alphanumeric hex hashes (e.g., Git commits) from candidate extraction, supported leading-dot decimals (`.120` ↔ `0.120`) in both source indexing and claim extraction, and extracted PDF-glued percentages (`of34.7%overthe`).
+- **Multi-column IEEE/AIAA PDF section splitting (`scripts/fetch_open_fulltext.py`)**: Extended `PDF_HEADING_RE` with Roman-numeral and lettered IEEE/AIAA headings (`I. INTRODUCTION`, `II. METHODOLOGY`, `A. Ablation`) and split PDF text into role-classifiable heading sections whenever `>= 2` headings are detected (falling back to `Page N` otherwise).
+- **OpenAlex `--sort citations` relevance guardrail (`scripts/lit_search.py`)**: Fetched a relevance-ranked pool (`min(100, max(25, max_results * 3))`) before re-sorting locally by `cited_by_count`, preventing broad queries from pulling unrelated ultra-high-citation papers.
+
+### Changed
+- **Standard project input card template (`README.md`, `README.zh-CN.md`)**: Upgraded the Quick Start prompt card to surface optional `v3.3` fields (core research questions, pilot size, mandatory sentinels, local materials, bibliography style, and downstream goal).
+
 ## [3.3.0] - 2026-12-25
 
 ### Added

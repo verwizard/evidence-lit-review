@@ -54,7 +54,8 @@ XML_TAG_RE = re.compile(r"<[^>]+>")
 
 ACL_PAGE_RE = re.compile(r"https?://aclanthology\.org/([A-Za-z0-9.\-_]+)/?$", re.IGNORECASE)
 PDF_HEADING_RE = re.compile(
-    r"^(?:(?:\d+(?:\.\d+){0,2}|[A-Z](?:\.\d+){1,2}|Appendix\s+[A-Z])\.?\s+[A-Z\u4e00-\u9fff][^\n]{1,100}"
+    r"^(?:(?:\d+(?:\.\d+){0,2}|[A-Z](?:\.\d+){1,2}|(?:[IVX]{1,4}(?:\.[A-Z0-9]+)?)|Appendix\s+[A-Z])\.?\s+[A-Z\u4e00-\u9fff][^\n]{1,100}"
+    r"|[A-H]\.\s+[A-Z][A-Za-z0-9\s\-:,/()]{2,90}"
     r"|第\s*[一二三四五六七八九十\d]+\s*[章节]\s*[^\n]{1,60}"
     r"|[一二三四五六七八九十]+[、.．]\s*[\u4e00-\u9fff][^\n]{1,60}"
     r"|(?:Abstract|Introduction|Related\s+Work|Background|Method(?:ology|s)?|Experiments?|"
@@ -496,13 +497,23 @@ def structure_pdf_pages(pages: list[str]) -> dict[str, object]:
     figure_anchors: list[str] = []
     seen_tables: set[str] = set()
     seen_figs: set[str] = set()
-    sections: list[dict[str, object]] = []
+    page_sections: list[dict[str, object]] = []
+    heading_sections: list[dict[str, object]] = []
+    cur_sec: dict[str, object] | None = None
 
     for page_idx, raw_text in enumerate(pages, start=1):
         lines = [ln.strip() for ln in (raw_text or "").splitlines() if ln.strip()]
         for ln in lines:
-            if len(ln) <= 105 and PDF_HEADING_RE.match(ln):
+            is_heading = len(ln) <= 105 and bool(PDF_HEADING_RE.match(ln))
+            if is_heading:
                 headings.append(f"p. {page_idx}: {ln}")
+                cur_sec = {"level": 2, "heading": f"{ln} (p. {page_idx})", "paragraphs": []}
+                heading_sections.append(cur_sec)
+            else:
+                if cur_sec is None:
+                    cur_sec = {"level": 2, "heading": f"Front Matter (p. {page_idx})", "paragraphs": []}
+                    heading_sections.append(cur_sec)
+                cur_sec["paragraphs"].append(ln)
             for tm in TABLE_MENTION_RE.finditer(ln):
                 key = tm.group(1).upper()
                 if key not in seen_tables and len(ln) <= 180:
@@ -515,7 +526,17 @@ def structure_pdf_pages(pages: list[str]) -> dict[str, object]:
                     figure_anchors.append(f"Fig. {fm.group(1)} (p. {page_idx}): {ln}")
         cleaned_page = re.sub(r"\s+", " ", raw_text or "").strip()
         if cleaned_page:
-            sections.append({"level": 2, "heading": f"Page {page_idx}", "paragraphs": [cleaned_page]})
+            page_sections.append({"level": 2, "heading": f"Page {page_idx}", "paragraphs": [cleaned_page]})
+
+    # Use role-classifiable heading sections when >= 2 headings are detected; otherwise fall back to Page N
+    if len(headings) >= 2:
+        sections = []
+        for sec in heading_sections:
+            joined = re.sub(r"\s+", " ", " ".join(str(p) for p in sec["paragraphs"])).strip()
+            if joined:
+                sections.append({"level": 2, "heading": sec["heading"], "paragraphs": [joined]})
+    else:
+        sections = page_sections
 
     return {
         "title": "",

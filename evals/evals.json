@@ -1,6 +1,6 @@
 {
   "skill_name": "evidence-lit-review",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "description": "Bilingual trigger routing benchmark (30 cases: 10 positive, 10 negative, 10 boundary) and end-to-end execution contracts (4 cases) for evidence-lit-review.",
   "trigger_evals": [
     {

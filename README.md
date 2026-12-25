@@ -1,4 +1,4 @@
-# Evidence Lit Review (`v3.3.0`)
+# Evidence Lit Review (`v3.3.1`)
 
 <p align="center">
   <a href="README.md"><strong>English</strong></a> · <a href="README.zh-CN.md">简体中文</a>
@@ -8,7 +8,7 @@
   <a href="https://github.com/verwizard/evidence-lit-review/actions/workflows/test.yml"><img src="https://github.com/verwizard/evidence-lit-review/actions/workflows/test.yml/badge.svg" alt="Tests CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Python-3.8%E2%80%933.12%20(stdlib--only)-brightgreen.svg" alt="Python 3.8-3.12 stdlib-only">
-  <img src="https://img.shields.io/badge/Agent%20Skills-v3.3.0-purple.svg" alt="Agent Skills v3.3.0">
+  <img src="https://img.shields.io/badge/Agent%20Skills-v3.3.1-purple.svg" alt="Agent Skills v3.3.1">
 </p>
 
 **`evidence-lit-review`** (formerly `lit-review-v2`) is an open-standard Agent Skill for **evidence-traceable, anti-hallucination literature reviews** optimized for STEM, AI, and empirical research. It works natively across **Codex**, **Antigravity**, **Claude Code**, and **Cursor**.
@@ -85,12 +85,15 @@ Invoke `$evidence-lit-review` in Codex (or describe your review task in any comp
 Start a targeted evidence review with $evidence-lit-review.
 
 Topic: <research topic>
-Years: <start-year>–<end-year>
-Focus: <key research questions or technical routes>
-Seeds (optional): <DOIs, arXiv/OpenReview IDs, .bib file, or local PDF folder>
+Core research questions (2–3): <specific questions, comparison axes, or failure modes>
+Years & language: <start-year>–<end-year>; <English / Chinese / bilingual>
+Target size & pilot: <e.g. 15–25 studies; calibrate rubric on 3–5 sentinels first>
+Mandatory sentinels (optional): <DOIs, CSTRs, or arXiv/OpenReview IDs for recall check>
+Local materials (optional): <local PDF folder, .bib file, or read-only notes>
 Inclusion / Exclusion criteria: <optional>
-Output format: Markdown (English or Chinese)
+Bibliography style: <auto (GB/T 7714-2025 for Chinese, APA for English) | gbt7714-2025 | apa>
 Output folder: <optional; defaults to a topic-named directory in the workspace>
+Downstream goal (optional): <e.g. Related Work draft, thesis proposal, or experiment design>
 ```
 
 ---

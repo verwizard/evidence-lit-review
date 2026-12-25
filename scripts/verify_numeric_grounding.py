@@ -45,6 +45,7 @@ URL_DOI_ARXIV_RE = re.compile(
     r"https?://\S+|10\.\d{4,9}/\S+|\b\d{4}\.\d{4,5}(?:v\d+)?\b|\bcommit\s+[0-9a-f]{6,40}\b",
     re.IGNORECASE,
 )
+HEX_HASH_RE = re.compile(r"\b(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{7,40}\b")
 ID_TAG_RE = re.compile(r"\b(?:R|S|Q|C|CF|CMP|RT)\d{1,4}\b")
 EN_LOCATOR_RE = re.compile(
     r"\b(?:Sec(?:tion)?s?\.?|Tab(?:le)?s?\.?|Fig(?:ure)?s?\.?|Eq(?:uation)?s?\.?"
@@ -93,18 +94,20 @@ EN_STRUCTURAL_INT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Candidate number regex
+# Candidate number regex (supports leading-dot decimals like .120)
 CAND_NUM_RE = re.compile(
     r"(?P<sign>[+\-±])?\s*"
-    r"(?P<num>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+    r"(?P<num>(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|(?<!\d)\.\d+))"
     r"(?P<unit>\s*(?:%|pt|pts|pp|百分点|倍|×|x(?![A-Za-z0-9])|万|千|k(?![A-Za-z0-9])|K(?![A-Za-z0-9])|M(?![A-Za-z0-9])|B(?![A-Za-z0-9])|ms|s(?![A-Za-z0-9])|h(?![A-Za-z0-9])|Hz|GB|MB|cm|mm|deg|°))?"
 )
 
-# Raw number regex for source full-text indexing
+# Raw number regex for source full-text indexing (supports leading-dot decimals like .120)
 SOURCE_NUM_RE = re.compile(
-    r"(?<![A-Za-z0-9_.])(?P<num>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+    r"(?<![A-Za-z0-9_])(?P<num>(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|(?<!\d)\.\d+))"
     r"(?P<unit>\s*(?:%|k(?![A-Za-z0-9])|K(?![A-Za-z0-9])|M(?![A-Za-z0-9])|B(?![A-Za-z0-9])|万|千))?"
 )
+# Secondary extractor for PDF-glued percentages like "of34.7%overthe"
+GLUED_PCT_RE = re.compile(r"(?<=[A-Za-z])(?P<num>\d+(?:\.\d+)?)\s*%")
 
 DELTA_CUE_RE = re.compile(
     r"[+±]|\b(?:pt|pts|pp|gain|gains|drop|drops|increase|increased|decrease|decreased|improve|improved|"
@@ -205,6 +208,13 @@ def extract_numbers_from_raw_block(text: str) -> list[float]:
                 nums.append(val / 10_000.0)
             if val >= 1_000_000.0:
                 nums.append(val / 1_000_000.0)
+    for gm in GLUED_PCT_RE.finditer(text or ""):
+        try:
+            gval = float(gm.group("num"))
+        except ValueError:
+            continue
+        if math.isfinite(gval):
+            nums.append(gval)
     return nums
 
 
@@ -302,6 +312,7 @@ def mask_non_metric_noise(text: str) -> str:
 
     for pat in (
         URL_DOI_ARXIV_RE,
+        HEX_HASH_RE,
         ISO_DATE_RE,
         YEAR_RANGE_RE,
         CITATION_BRACKET_RE,

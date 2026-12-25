@@ -380,18 +380,25 @@ def _infer_gbt_type_and_online(
     *,
     profile: str,
 ) -> tuple[str, bool]:
-    combined = f"{doc_type} {venue_type} {venue}".lower()
+    doc_low = (doc_type or "").lower()
+    vt_low = (venue_type or "").lower()
+    venue_low = (venue or "").lower()
+    combined = f"{doc_low} {vt_low} {venue_low}"
     if "dataset" in combined or "数据集" in combined:
         base_code = "DS" if profile == "2025" else "EB"
-    elif "preprint" in combined or arxiv_id or "arxiv" in combined or "chinaxiv" in combined:
-        base_code = "PP" if profile == "2025" else "EB"
     elif "thesis" in combined or "dissertation" in combined or "学位论文" in combined or "博士" in combined or "硕士" in combined:
         base_code = "D"
+    elif "preprint" in doc_low or "preprint" in vt_low:
+        base_code = "PP" if profile == "2025" else "EB"
     elif "conference" in combined or "workshop" in combined or "proceeding" in combined or "会议" in combined:
         base_code = "C"
     elif "book" in combined or "chapter" in combined or "monograph" in combined or "专著" in combined:
         base_code = "M"
-    elif "journal" in combined or "article" in combined or "期刊" in combined or venue:
+    elif "journal" in combined or "article" in combined or "期刊" in combined:
+        base_code = "J"
+    elif arxiv_id or "arxiv" in venue_low or "chinaxiv" in venue_low or "preprint" in venue_low:
+        base_code = "PP" if profile == "2025" else "EB"
+    elif venue:
         base_code = "J"
     else:
         base_code = "EB"

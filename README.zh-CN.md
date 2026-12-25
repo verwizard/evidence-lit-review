@@ -1,4 +1,4 @@
-# Evidence Lit Review (`v3.3.0`)
+# Evidence Lit Review (`v3.3.1`)
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md"><strong>简体中文</strong></a>
@@ -8,7 +8,7 @@
   <a href="https://github.com/verwizard/evidence-lit-review/actions/workflows/test.yml"><img src="https://github.com/verwizard/evidence-lit-review/actions/workflows/test.yml/badge.svg" alt="Tests CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Python-3.8%E2%80%933.12%20(stdlib--only)-brightgreen.svg" alt="Python 3.8-3.12 stdlib-only">
-  <img src="https://img.shields.io/badge/Agent%20Skills-v3.3.0-purple.svg" alt="Agent Skills v3.3.0">
+  <img src="https://img.shields.io/badge/Agent%20Skills-v3.3.1-purple.svg" alt="Agent Skills v3.3.1">
 </p>
 
 `evidence-lit-review`（原 `lit-review-v2`）是一个遵循开放 Agent Skills 规范（原生适配 **Codex**，同时兼容 **Antigravity**、**Claude Code**、**Cursor** 等宿主环境）的可追溯证据文献综述 Skill，面向 STEM、人工智能与实证研究深度优化。你提供研究主题和范围要求，Agent 负责多源学术检索、前后向滚雪球与共引拓扑扩展、ARISMA 哨兵集召回校验、预印本自动升版、中英双语双层无损/自适应全文与主表抽提、两阶段筛选、面向 `>= 10` 篇综述的 Map-Reduce 分批防漂移抽取、确定性数字回源核验、综合技术路线与异质性冲突、自动富集会议分级与被引频次、跨 Crossref / OpenAlex / 知网 `doi.org` / CSTR 核验引文真伪与撤稿状态，支持按国家标准 **`GB/T 7714—2025`**（兼容 `2015` 档）渲染参考文献，并按 **Cochrane RAISE 2026 / PRISMA-AI** 规范完成 AI 透明度披露与空白上下文盲审门禁校验。
@@ -80,15 +80,18 @@ git -C "$HOME/.codex/skills/evidence-lit-review" pull
 在 Codex 中可通过 `$evidence-lit-review` 调用（在其他智能体中可按技能名或直接描述任务触发；少于 5 篇论文的轻量级引言 `Related Work` 需求会自动采用行内简明回复，不生成冗余空表）：
 
 ```text
-使用 $evidence-lit-review 做一次文献综述。
+使用 $evidence-lit-review 做一次定向证据文献综述。
 
 研究主题：<研究主题>
-时间范围：<起始年份>—<结束年份>
-重点方向：<技术路线或关注焦点，可选>
-已有 PDF、DOI、arXiv/OpenReview 或 .bib 文件：<如有请提供路径或列表>
+核心问题（2–3 个）：<聚焦的具体科学问题、对照口径或失败分析维度>
+时间范围与语种：<起始年份>—<结束年份>；<中英混合，中文输出 / 英文输出>
+目标纳入规模与试点：<例如 15–25 篇；先用 3–5 篇哨兵文献校准口径>
+必引哨兵文献（可选）：<核心 DOI、CSTR、arXiv/OpenReview ID，用于召回率校验>
+已有本地素材（可选）：<本地 PDF 目录、.bib 文件或只读笔记入口>
 纳入和排除标准：<可选>
-输出格式：Markdown
+参考文献格式：<auto（中文默认 GB/T 7714-2025，英文默认 APA）| gbt7714-2025 | apa>
 保存位置：<可选；不指定时在当前工作区下按主题新建目录>
+下游用途（可选）：<例如 Related Work 底稿、开题综述或实验方案设计>
 ```
 
 ---

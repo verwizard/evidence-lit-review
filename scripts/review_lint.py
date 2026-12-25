@@ -96,6 +96,12 @@ SYS_CLAIM_RE = re.compile(
     r"\bprisma(?!-(?:traice|ai)\b)\b|\bsystematic\s+review\b|系统综述|系统性综述|数据库穷尽",
     re.IGNORECASE,
 )
+PRISMA_DOMAIN_ENTITY_RE = re.compile(
+    r"\bPRISMA\s*(?:25|satellite|mission|spacecraft|flight|orbit|imagery|images?|dataset|hyperspectral"
+    r"|卫星|在轨|任务|实拍|真实在轨|飞行|影像|图像|高光谱)"
+    r"|(?:张|颗|幅)\s*PRISMA\b",
+    re.IGNORECASE,
+)
 AI_DISCLOSURE_HEADING_RE = re.compile(
     r"AI\s*辅助|人工复核|AI\s*使用声明|AI\s+Assistance|Human\s+Verification|Transparency\s+Disclosure|AI\s+Disclosure",
     re.IGNORECASE,
@@ -153,7 +159,7 @@ def normalize_col_text(text: str) -> str:
 
 
 def draft_mentions_section(token: str, headings: list[str]) -> bool:
-    tok = token.strip()
+    tok = re.sub(r"^#+\s*", "", (token or "").strip()).strip()
     if not tok:
         return True
     tok_lower = tok.lower()
@@ -174,7 +180,8 @@ def has_ai_disclosure_in_draft(prose_body: str, draft_headings: list[str]) -> bo
 def has_unnegated_systematic_claim(prose_body: str) -> str | None:
     cleaned_prose = ABBREV_DOT_RE.sub(lambda m: m.group(0).replace(".", "_"), strip_code(prose_body))
     for sentence in SENTENCE_SPLIT_RE.split(cleaned_prose):
-        if SYS_CLAIM_RE.search(sentence) and not NEGATION_RE.search(sentence):
+        masked_sent = PRISMA_DOMAIN_ENTITY_RE.sub(" ", sentence)
+        if SYS_CLAIM_RE.search(masked_sent) and not NEGATION_RE.search(sentence):
             return sentence.strip()[:90]
     return None
 

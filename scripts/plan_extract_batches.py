@@ -14,10 +14,16 @@ from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 try:
+    from atomic_io import atomic_write_json, atomic_write_text, read_csv_rows
     from schema import CSV_SCHEMAS, ENUM_SCHEMAS, record_verification_tool
     from upsert_records import parse_input_records, upsert_table
 except ImportError:  # pragma: no cover
+    from .atomic_io import atomic_write_json, atomic_write_text, read_csv_rows
     from .schema import CSV_SCHEMAS, ENUM_SCHEMAS, record_verification_tool
     from .upsert_records import parse_input_records, upsert_table
 
@@ -28,13 +34,6 @@ SEC_NUM_TOKEN_RE = re.compile(r"\b(\d+(?:\.\d+){0,2}|[A-Z]\.\d+|[IVX]+(?:\.[A-Z]
 
 def cell(row: dict, col: str) -> str:
     return (row.get(col) or "").strip()
-
-
-def read_csv_rows(path: Path) -> list[dict[str, str]]:
-    if not path.exists():
-        return []
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
 
 
 def detect_truncated_sections_in_card(card_path: Path) -> list[dict[str, str]]:

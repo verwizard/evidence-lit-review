@@ -11,10 +11,16 @@ import sys
 from datetime import date
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 try:
-    from schema import CSV_SCHEMAS, SCHEMA_VERSION, default_ai_disclosure
+    from atomic_io import atomic_write_csv, atomic_write_json, atomic_write_text
+    from schema import CSV_SCHEMAS, SCHEMA_VERSION, default_ai_disclosure, write_project_datapackage
 except ImportError:  # pragma: no cover - supports python -m scripts.init_review_project
-    from .schema import CSV_SCHEMAS, SCHEMA_VERSION, default_ai_disclosure
+    from .atomic_io import atomic_write_csv, atomic_write_json, atomic_write_text
+    from .schema import CSV_SCHEMAS, SCHEMA_VERSION, default_ai_disclosure, write_project_datapackage
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
@@ -64,14 +70,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--ai-model",
         default="",
-        help="Optional AI model or agent identifier for Cochrane-RAISE / PRISMA-trAIce disclosure",
+        help="Optional AI model or agent identifier for Cochrane RAISE 2026 / PRISMA-AI disclosure",
     )
     return parser.parse_args(argv)
 
 
-def write_csv(path: Path, fields: list[str]) -> None:
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        csv.DictWriter(handle, fieldnames=fields).writeheader()
+def write_csv(path: Path, fields: list[str], *, project_dir: Path | None = None) -> None:
+    atomic_write_csv(path, fields, [], project_dir=project_dir, caller="init_review_project.py")
 
 
 def resolve_lang(lang_arg: str, topic: str) -> str:
@@ -150,16 +155,14 @@ def main(argv: list[str] | None = None) -> int:
         if (end_year_val := args.end_year) is not None
         else False
     )
-    (project / "metadata.json").write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    atomic_write_json(project / "metadata.json", metadata, project_dir=project, caller="init_review_project.py")
     for filename, fields in CSV_SCHEMAS.items():
-        write_csv(project / filename, fields)
+        write_csv(project / filename, fields, project_dir=project)
+    write_project_datapackage(project, caller="init_review_project.py")
 
     lang = resolve_lang(args.lang, args.topic)
     draft = build_draft(args.topic, args.search_mode, lang)
-    (project / "review_draft.md").write_text(draft, encoding="utf-8")
+    atomic_write_text(project / "review_draft.md", draft, encoding="utf-8", project_dir=project, caller="init_review_project.py")
     print(f"Created evidence-lit-review project: {project}")
     return 0
 

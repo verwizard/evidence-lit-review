@@ -21,9 +21,27 @@ from difflib import SequenceMatcher
 from html.parser import HTMLParser
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 try:
+    from atomic_io import (
+        atomic_write_csv,
+        atomic_write_json,
+        atomic_write_text,
+        install_loopback_no_proxy,
+        read_csv_rows,
+    )
     from schema import CSV_SCHEMAS, extract_arxiv_and_openreview, record_verification_tool
 except ImportError:  # pragma: no cover
+    from .atomic_io import (
+        atomic_write_csv,
+        atomic_write_json,
+        atomic_write_text,
+        install_loopback_no_proxy,
+        read_csv_rows,
+    )
     from .schema import CSV_SCHEMAS, extract_arxiv_and_openreview, record_verification_tool
 
 ARXIV_HTML_BASE = "https://arxiv.org/html/"
@@ -36,28 +54,46 @@ XML_TAG_RE = re.compile(r"<[^>]+>")
 
 ACL_PAGE_RE = re.compile(r"https?://aclanthology\.org/([A-Za-z0-9.\-_]+)/?$", re.IGNORECASE)
 PDF_HEADING_RE = re.compile(
-    r"^(?:(?:\d+(?:\.\d+){0,2}|[A-Z](?:\.\d+){1,2}|Appendix\s+[A-Z])\.?\s+[A-Z][^\n]{2,100}"
+    r"^(?:(?:\d+(?:\.\d+){0,2}|[A-Z](?:\.\d+){1,2}|Appendix\s+[A-Z])\.?\s+[A-Z\u4e00-\u9fff][^\n]{1,100}"
+    r"|第\s*[一二三四五六七八九十\d]+\s*[章节]\s*[^\n]{1,60}"
+    r"|[一二三四五六七八九十]+[、.．]\s*[\u4e00-\u9fff][^\n]{1,60}"
     r"|(?:Abstract|Introduction|Related\s+Work|Background|Method(?:ology|s)?|Experiments?|"
-    r"Results?|Discussion|Limitations?|Conclusion(?:s)?|References|Appendix))$",
+    r"Results?|Discussion|Limitations?|Conclusion(?:s)?|References|Appendix)"
+    r"|(?:摘\s*要|引\s*言|绪\s*论|相关工作|研究背景|研究现状|方法|研究方法|模型设计|模型与方法|算法设计|"
+    r"实验|实验设置|实验结果|消融实验|结果与分析|评估|讨论|局限性?|不足与展望|结论|结语|参考文献|附录))$",
     re.IGNORECASE,
 )
-TABLE_MENTION_RE = re.compile(r"\bTable\s+(\d+|[A-Z]\.?\d+)\b", re.IGNORECASE)
-FIG_MENTION_RE = re.compile(r"\b(?:Fig\.?|Figure)\s+(\d+|[A-Z]\.?\d+)\b", re.IGNORECASE)
+TABLE_MENTION_RE = re.compile(r"(?:\bTable\s+|表\s*)(\d+(?:\.\d+)?|[A-Z]\.?\d+)(?![0-9A-Za-z])", re.IGNORECASE)
+FIG_MENTION_RE = re.compile(r"(?:\b(?:Fig\.?|Figure)\s+|图\s*)(\d+(?:\.\d+)?|[A-Z]\.?\d+)(?![0-9A-Za-z])", re.IGNORECASE)
 
 DEFAULT_STANDARD_CHARS = 4000
 DEFAULT_HIGH_VALUE_CHARS = 12000
 DEFAULT_LOW_VALUE_CHARS = 1800
 FULLTEXT_SOURCE_MODES = {"arxiv_html", "local_pdf", "remote_pdf"}
+MISSING_FULLTEXT_FIELDS = [
+    "record_id",
+    "title",
+    "authors",
+    "year",
+    "venue",
+    "doi",
+    "source_url",
+    "current_source_mode",
+    "suggested_pdf_filename",
+    "notes",
+]
 
 HIGH_VALUE_SECTION_RE = re.compile(
     r"\b(?:method(?:ology|s)?|approach(?:es)?|framework|architecture|model(?:ing)?|algorithm(?:s)?"
     r"|formulation|setup|implementation|dataset(?:s)?|benchmark(?:s)?|experiment(?:s|al)?"
     r"|evaluation(?:s)?|result(?:s)?|ablation(?:s)?|analysis|discussion|limitation(?:s)?"
-    r"|failure(?:s)?|error(?:s)?|conclusion(?:s)?)\b",
+    r"|failure(?:s)?|error(?:s)?|conclusion(?:s)?)\b"
+    r"|方法|模型|架构|算法|框架|实现|数据集|基准|实验|评估|评测|结果|消融|分析|讨论|局限|误差|失败|结论|结语",
     re.IGNORECASE,
 )
 LOW_VALUE_SECTION_RE = re.compile(
-    r"\b(?:introduction|related\s+work|prior\s+work|background|preliminar(?:y|ies)|broader\s+impact|ethic(?:s|al))\b",
+    r"\b(?:introduction|related\s+work|prior\s+work|background|preliminar(?:y|ies)|broader\s+impact|ethic(?:s|al))\b"
+    r"|引言|绪论|相关工作|研究背景|研究现状|文献综述|预备知识|伦理",
     re.IGNORECASE,
 )
 
@@ -121,25 +157,20 @@ def clean_ws(text: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(text or "")).strip()
 
 
-def read_csv_rows(path: Path) -> list[dict[str, str]]:
-    if not path.exists():
-        return []
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
-
-
-def write_csv_rows(path: Path, fieldnames: list[str], rows: list[dict[str, object]]) -> None:
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({field: row.get(field, "") for field in fieldnames})
+def write_csv_rows(
+    path: Path,
+    fieldnames: list[str],
+    rows: list[dict[str, object]],
+    *,
+    project_dir: Path | None = None,
+) -> None:
+    atomic_write_csv(path, fieldnames, rows, project_dir=project_dir, caller="fetch_open_fulltext.py")
 
 
 def build_headers(mailto: str | None = None) -> dict[str, str]:
     contact = f" (mailto:{mailto})" if mailto else ""
     return {
-        "User-Agent": f"evidence-lit-review-fulltext/3.2.0{contact}",
+        "User-Agent": f"evidence-lit-review-fulltext/3.3.0{contact}",
         "Accept": "text/html, application/pdf, application/atom+xml;q=0.9, */*;q=0.8",
     }
 
@@ -1018,6 +1049,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true", help="Re-fetch even if <record_id>.md already exists")
     args = parser.parse_args(argv)
 
+    install_loopback_no_proxy()
     project = Path(args.project_dir).expanduser().resolve()
     if not project.is_dir():
         raise SystemExit(f"Project directory does not exist: {project}")
@@ -1191,7 +1223,52 @@ def main(argv: list[str] | None = None) -> int:
         manifest_entries.append(entry)
 
     if screening_changed:
-        write_csv_rows(sc_path, CSV_SCHEMAS["screening.csv"], screening)
+        write_csv_rows(sc_path, CSV_SCHEMAS["screening.csv"], screening, project_dir=project)
+
+    # Emit BYOP paywall/missing full-text checklist for kept records lacking full text
+    sc_by_id = {cell(r, "record_id"): r for r in screening if cell(r, "record_id")}
+    missing_rows: list[dict[str, object]] = []
+    for entry in manifest_entries:
+        rid = str(entry.get("record_id") or "")
+        sc_row = sc_by_id.get(rid, {})
+        if cell(sc_row, "final_decision") != "keep":
+            continue
+        mode = str(entry.get("source_mode") or "")
+        if entry.get("status") == "cached":
+            if (cache_dir / f"{rid}.full.md").is_file():
+                continue
+            mode = "cached_non_fulltext"
+        if mode in FULLTEXT_SOURCE_MODES:
+            continue
+        missing_rows.append(
+            {
+                "record_id": rid,
+                "title": cell(sc_row, "title"),
+                "authors": cell(sc_row, "authors"),
+                "year": cell(sc_row, "year"),
+                "venue": cell(sc_row, "venue"),
+                "doi": cell(sc_row, "doi"),
+                "source_url": cell(sc_row, "source_url"),
+                "current_source_mode": mode or "unavailable",
+                "suggested_pdf_filename": f"{rid}.pdf",
+                "notes": str(entry.get("note") or "Download legally via institutional access and re-run with --local-pdf-dir --force."),
+            }
+        )
+
+    missing_manifest_path = project / "missing_fulltext_manifest.csv"
+    if missing_rows:
+        atomic_write_csv(
+            missing_manifest_path,
+            MISSING_FULLTEXT_FIELDS,
+            missing_rows,
+            project_dir=project,
+            caller="fetch_open_fulltext.py",
+        )
+    elif not requested_ids and missing_manifest_path.is_file():
+        try:
+            missing_manifest_path.unlink()
+        except OSError:
+            pass
 
     manifest = {
         "project_dir": str(project),
@@ -1204,6 +1281,7 @@ def main(argv: list[str] | None = None) -> int:
             "low_value_chars": args.low_value_chars,
         },
         "optional_pdf_engine": detect_pdf_engine(),
+        "missing_fulltext_manifest": str(missing_manifest_path) if missing_rows else "",
         "summary": {
             "targeted": len(targets),
             "full_text": sum(1 for e in manifest_entries if e.get("suggested_full_text_status") == "full_text"),
@@ -1211,10 +1289,11 @@ def main(argv: list[str] | None = None) -> int:
             "cached": sum(1 for e in manifest_entries if e.get("status") == "cached"),
             "unavailable": sum(1 for e in manifest_entries if e.get("source_mode") == "unavailable"),
             "lossless_archives_written": sum(1 for e in manifest_entries if e.get("full_card_path")),
+            "missing_fulltext_kept": len(missing_rows),
         },
         "records": manifest_entries,
     }
-    (cache_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(cache_dir / "manifest.json", manifest, project_dir=project, caller="fetch_open_fulltext.py")
     record_verification_tool(project / "metadata.json", "fetch_open_fulltext.py")
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
     return 0

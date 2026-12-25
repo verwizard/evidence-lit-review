@@ -1,10 +1,10 @@
-# Map-Reduce Batch Extraction Protocol (v3.2)
+# Map-Reduce Batch Extraction Protocol (v3.3)
 
-Use this protocol whenever a review has **`>= 10` kept studies** (or during an incremental update adding a new cohort of full-text papers). Keep **`5–9`-paper** reviews in a single direct pass without batch overhead.
+Use this protocol whenever a review has **`>= 10` kept studies** (or during an incremental update adding a new cohort of full-text papers). Keep **`5–9`-paper** reviews in a single direct pass without batch overhead. Always calibrate route keys and methodological-quality thresholds on **3–5 representative pilot papers** before launching full batch extraction, and never cite claims from secondary AI summaries.
 
-## Why Map-Reduce prevents mid-review drift and late-batch fatigue
+## Why Map-Reduce prevents mid-review drift, attention competition, and late-batch fatigue
 
-Reading 15–50+ full papers inside a single chat turn dilutes attention, splits `technical_route` labels across synonyms, shifts `methodological_quality` scales, and causes later rows in `evidence_table.csv` to become noticeably shallower. `scripts/plan_extract_batches.py` breaks extraction into deterministic **3–5 paper** batches while keeping the workflow **100% zero-API-key** across all Agent Skills hosts.
+Mixing 15–50+ homogeneous papers sharing identical metric keys (`Baseline`, `F1`, `Recall`, `p-value`) inside a single window triggers severe cross-paper attention competition, splits `technical_route` labels across synonyms, shifts `methodological_quality` scales, and causes later rows in `evidence_table.csv` to become shallower. `scripts/plan_extract_batches.py` breaks extraction into deterministic **3–5 paper** batches (and supports per-paper isolated context in subagents or `--batch-size 1`) while keeping the workflow **100% zero-API-key** across all Agent Skills hosts.
 
 ## Step-by-step SOP
 
@@ -37,7 +37,7 @@ For incremental updates, add `--unextracted-only` so already-extracted rows rema
 
 ### 3. Extract each batch (host-adaptive)
 
-- **Multi-subagent hosts (Antigravity, Claude Code, Codex)**: Launch one read-only worker per `batch_NN_brief.md` in parallel. Each worker reads ONLY its assigned `_fulltext_cache/<record_id>.md` (plus `--show-section` / `.full.md` when needed) and writes a valid JSON array to `_batches/batch_NN_evidence.json`.
+- **Multi-subagent hosts (Antigravity, Claude Code, Codex)**: Launch one read-only worker per `batch_NN_brief.md` in parallel (or `--batch-size 1` per-paper clean context for dense quantitative tables to eliminate cross-paper attention competition). Each worker reads ONLY its assigned `_fulltext_cache/<record_id>.md` (plus `--show-section` / `.full.md` when needed) and writes a valid JSON array to `_batches/batch_NN_evidence.json`.
 - **Single-agent hosts (Cursor, standard CLI)**: Process one `batch_NN_brief.md` at a time, writing `_batches/batch_NN_evidence.json` before moving to the next batch.
 
 ### 4. Reduce: Upsert into `evidence_table.csv` and audit cross-batch drift
@@ -61,5 +61,5 @@ After reconciling any drift findings and drafting synthesis tables plus `review_
 python "<skill_dir>/scripts/verify_numeric_grounding.py" "<project_dir>"
 python "<skill_dir>/scripts/verify_citations.py" "<project_dir>"
 python "<skill_dir>/scripts/sync_derived.py" "<project_dir>" --assign-missing-refs
-python "<skill_dir>/scripts/review_lint.py" "<project_dir>" --strict
+python "<skill_dir>/scripts/review_lint.py" "<project_dir>" --blind-audit --strict
 ```

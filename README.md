@@ -1,4 +1,4 @@
-# Evidence Lit Review (`v3.2.0`)
+# Evidence Lit Review (`v3.3.0`)
 
 <p align="center">
   <a href="README.md"><strong>English</strong></a> · <a href="README.zh-CN.md">简体中文</a>
@@ -8,14 +8,14 @@
   <a href="https://github.com/verwizard/evidence-lit-review/actions/workflows/test.yml"><img src="https://github.com/verwizard/evidence-lit-review/actions/workflows/test.yml/badge.svg" alt="Tests CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Python-3.8%E2%80%933.12%20(stdlib--only)-brightgreen.svg" alt="Python 3.8-3.12 stdlib-only">
-  <img src="https://img.shields.io/badge/Agent%20Skills-v3.2.0-purple.svg" alt="Agent Skills v3.2.0">
+  <img src="https://img.shields.io/badge/Agent%20Skills-v3.3.0-purple.svg" alt="Agent Skills v3.3.0">
 </p>
 
 **`evidence-lit-review`** (formerly `lit-review-v2`) is an open-standard Agent Skill for **evidence-traceable, anti-hallucination literature reviews** optimized for STEM, AI, and empirical research. It works natively across **Codex**, **Antigravity**, **Claude Code**, and **Cursor**.
 
-Every claim traces back to a specific study and concrete section/table/page locator; quantitative findings are cross-checked deterministically against lossless full-text caches; paywalled abstracts are strictly separated from full-text evidence (`partial` vs `strong`); methodological quality is scored independently from access depth; publisher DOIs and retractions are verified against live scholarly APIs; and AI assistance is disclosed in alignment with **Cochrane-RAISE** and **PRISMA-trAIce**.
+Every claim traces back to a specific study and concrete section/table/page locator; quantitative findings are cross-checked deterministically against lossless full-text caches; paywalled abstracts are strictly separated from full-text evidence (`partial` vs `strong`) with a legal BYOP missing-fulltext checklist; methodological quality is scored independently from access depth; publisher DOIs, Chinese CNKI/CSTR identifiers, and retractions are verified against live scholarly APIs; Chinese reviews render natively to **GB/T 7714—2025** (with `2015` fallback); and AI assistance is disclosed in alignment with **Cochrane RAISE 2026** and emerging **PRISMA-AI** guidance.
 
-All **10 deterministic CLI tools** use **100% Python standard library** (zero mandatory third-party packages, `Python 3.8–3.12`, Windows / macOS / Linux; `fetch_open_fulltext.py` optionally detects local `pymupdf`/`pypdf`/`pdfplumber` when parsing standalone PDFs).
+All **11 deterministic CLI tools** use **100% Python standard library** (zero mandatory third-party packages, `Python 3.8–3.12`, `python -I` isolated-mode safe, Windows / macOS / Linux with encoding-aware atomic writes; `fetch_open_fulltext.py` optionally detects local `pymupdf`/`pypdf`/`pdfplumber` when parsing standalone PDFs).
 
 ---
 
@@ -99,12 +99,12 @@ Output folder: <optional; defaults to a topic-named directory in the workspace>
 
 Every review produces a self-contained project folder with 10 normalized `v3.0` CSV tables and audit reports:
 
-1. **`review_draft.md`**: Full evidence-grounded synthesis draft, Cochrane-RAISE / PRISMA-trAIce Section `2.1` disclosure, and deterministically rendered numbered bibliography.
-2. **`screening.csv`**: Single source of bibliographic truth (`doi`, `arxiv_id`, `openreview_id`, `source_url`) with Pass A / Pass B screening decisions and reasons.
+1. **`review_draft.md`**: Full evidence-grounded synthesis draft, Cochrane RAISE 2026 / PRISMA-AI Section `2.1` disclosure, and deterministically rendered numbered bibliography (supporting `GB/T 7714—2025`, `GB/T 7714—2015`, and `APA`).
+2. **`screening.csv`**: Single source of bibliographic truth (`doi`, `arxiv_id`, `openreview_id`, `source_url`, plus zero-column CSTR support) with Pass A / Pass B screening decisions and reasons.
 3. **`evidence_table.csv`**: Slim 21-column analytical extraction table (zero duplicate bibliographic columns) with concrete `evidence_locator` anchors and decoupled `evidence_strength` vs `methodological_quality`.
-4. **`numeric_grounding_report.json` & `citation_verification_report.json`**: Deterministic 4-tier numeric grounding against `_fulltext_cache/*.full.md` plus live citation verification against Crossref, OpenAlex, arXiv, and OpenReview (prioritizing publisher DOIs over preprint IDs, flagging retractions and chimeric mismatches).
-5. **`review_lint_report.json`**: Structural, controlled-vocabulary, cross-table, anti-boilerplate, GRADE sanity, narrow-citation, and `--strict` AI disclosure audit report.
-6. **Supporting matrices & exports**: `search_log.csv`, `claim_registry.csv`, `comparison_matrix.csv`, `conflict_matrix.csv`, `evidence_matrix_by_route.csv`, `reference_map.csv`, `coverage_audit.csv`, `bibliometrics.csv`, `references.bib`, `references.csl.json`, and `metadata.json`.
+4. **`numeric_grounding_report.json` & `citation_verification_report.json`**: Deterministic 4-tier numeric grounding against `_fulltext_cache/*.full.md` plus bilingual live citation verification across Crossref, OpenAlex, `doi.org` (CNKI fallback), CSTR, arXiv, and OpenReview.
+5. **`review_lint_report.json` & `datapackage.json`**: Structural, controlled-vocabulary, cross-table, anti-boilerplate, GRADE sanity, narrow-citation, and `--strict` / `--blind-audit` disclosure gate reports alongside the self-contained Frictionless Data Package contract.
+6. **Supporting matrices & exports**: `search_log.csv`, `claim_registry.csv`, `comparison_matrix.csv`, `conflict_matrix.csv`, `evidence_matrix_by_route.csv`, `reference_map.csv`, `coverage_audit.csv`, `bibliometrics.csv`, `missing_fulltext_manifest.csv` (when paywalled full text is absent), `references.bib`, `references.csl.json`, and `metadata.json`.
 
 ---
 
@@ -119,10 +119,11 @@ Every review produces a self-contained project folder with 10 normalized `v3.0` 
 - `scripts/upsert_records.py`: Schema-validated JSON/JSONL/stdin partial-patch upsert CLI for all 10 CSV tables with UTF-8-BOM output.
 - `scripts/sync_derived.py`: Deterministically builds `reference_map.csv`, `coverage_audit.csv`, `bibliometrics.csv` baseline rows + CCF tiers, `references.bib`, `references.csl.json`, `metadata.json` counts, rendered references, and `--import-bib` seed import.
 - `scripts/verify_numeric_grounding.py`: Deterministic 4-tier numeric grounding verifier (`exact`, `scaled_percent`, `rounded`, local-block `derived_delta_or_ratio`) cross-checking `evidence_table.csv`, `claim_registry.csv`, and `review_draft.md` against `_fulltext_cache/*.full.md`.
-- `scripts/verify_citations.py`: Publisher-DOI-first citation verifier across Crossref, OpenAlex, arXiv, and OpenReview.
-- `scripts/review_lint.py`: Comprehensive structural, semantic, anti-boilerplate, numeric-grounding cross-gate, and `--strict` Cochrane-RAISE / PRISMA-trAIce linter.
+- `scripts/verify_citations.py`: Bilingual publisher-DOI-first citation verifier across Crossref, OpenAlex, `doi.org` (CNKI fallback), CSTR, arXiv, and OpenReview.
+- `scripts/review_lint.py`: Comprehensive structural, semantic, anti-boilerplate, numeric-grounding cross-gate, and `--strict` / `--blind-audit` Cochrane RAISE 2026 / PRISMA-AI linter.
+- `scripts/review_status.py`: 30-second cold-start project status summary (`<project_dir>`) and zero-cost environment preflight (`--doctor`).
 - `scripts/migrate_v2_to_v3.py`: One-command lossless migrator from legacy `lit-review-v2` (`v2.0`–`v2.2`) projects to `v3.0`.
-- `scripts/schema.py`: Shared 10-table schemas, controlled vocabularies, and precision-filtered CCF conference tier rules.
+- `scripts/atomic_io.py`, `scripts/datapackage_v3.json`, `scripts/schema.py`: Windows-safe atomic CSV/JSON I/O (`utf-8-sig` BOM + `WinError` lock retry + `GB18030` fallback), self-contained Frictionless bus contract, and 10-table schemas.
 - `references/`: `workflow.md`, `schemas.md`, `mini-example.md`, `scripts-cli.md`, `mcp-integration.md`, and `map-reduce-protocol.md`.
 - `evals/evals.json`: 30 bilingual trigger-routing evaluations + 4 end-to-end execution contracts.
 - `tests/`: Automated offline script tests (`test_scripts.py`) and package specification self-tests (`test_skill_spec.py`).
@@ -147,12 +148,13 @@ python "$SkillDir\scripts\fetch_open_fulltext.py" "D:\my-review" --update-screen
 python "$SkillDir\scripts\plan_extract_batches.py" "D:\my-review" --plan --batch-size 4 --routes "route-a,route-b"
 python "$SkillDir\scripts\plan_extract_batches.py" "D:\my-review" --merge --strict-enums
 
-# 4. Verify numeric grounding, enrich bibliometrics, sync derived artifacts, verify citations, and run strict lint
+# 4. Verify numeric grounding, enrich bibliometrics, sync derived artifacts, verify citations, and run blind-audit strict lint
+python "$SkillDir\scripts\review_status.py" --doctor
 python "$SkillDir\scripts\verify_numeric_grounding.py" "D:\my-review"
 python "$SkillDir\scripts\lit_search.py" "D:\my-review" --enrich-bibliometrics --mailto "you@example.edu"
-python "$SkillDir\scripts\sync_derived.py" "D:\my-review" --assign-missing-refs
+python "$SkillDir\scripts\sync_derived.py" "D:\my-review" --assign-missing-refs --bib-style auto
 python "$SkillDir\scripts\verify_citations.py" "D:\my-review" --mailto "you@example.edu"
-python "$SkillDir\scripts\review_lint.py" "D:\my-review" --strict
+python "$SkillDir\scripts\review_lint.py" "D:\my-review" --blind-audit --strict
 ```
 
 Run the full cross-platform test suite locally:

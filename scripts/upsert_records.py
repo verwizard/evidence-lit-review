@@ -9,9 +9,15 @@ import json
 import sys
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 try:
+    from atomic_io import atomic_write_csv, read_csv_rows, read_text_with_fallback
     from schema import CSV_SCHEMAS, ENUM_SCHEMAS
 except ImportError:  # pragma: no cover
+    from .atomic_io import atomic_write_csv, read_csv_rows, read_text_with_fallback
     from .schema import CSV_SCHEMAS, ENUM_SCHEMAS
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -83,19 +89,14 @@ def parse_input_records(raw_text: str) -> list[dict[str, object]]:
     raise ValueError("Input JSON must be an object, an array of objects, {'rows': [...]}, or JSONL")
 
 
-def read_csv_rows(path: Path) -> list[dict[str, str]]:
-    if not path.exists():
-        return []
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
-
-
-def write_csv_rows(path: Path, fieldnames: list[str], rows: list[dict[str, str]]) -> None:
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({field: row.get(field, "") for field in fieldnames})
+def write_csv_rows(
+    path: Path,
+    fieldnames: list[str],
+    rows: list[dict[str, str]],
+    *,
+    project_dir: Path | None = None,
+) -> None:
+    atomic_write_csv(path, fieldnames, rows, project_dir=project_dir, caller="upsert_records.py")
 
 
 def row_pk(row: dict[str, str], pk_cols: tuple[str, ...]) -> tuple[str, ...]:
@@ -192,7 +193,7 @@ def upsert_table(
                 inserted += 1
 
     if not errors and not dry_run:
-        write_csv_rows(csv_path, fields, result_rows)
+        write_csv_rows(csv_path, fields, result_rows, project_dir=project)
 
     summary = {
         "project_dir": str(project),
@@ -249,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         in_path = Path(args.input).expanduser().resolve()
         if not in_path.is_file():
             raise SystemExit(f"Input file does not exist: {in_path}")
-        raw_text = in_path.read_text(encoding="utf-8-sig")
+        raw_text = read_text_with_fallback(in_path)
 
     try:
         incoming = parse_input_records(raw_text)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import re
 import sys
@@ -13,7 +14,12 @@ from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 try:
+    from atomic_io import atomic_write_json, read_text_with_fallback, sha256_file
     from schema import (
         ARXIV_ID_RE,
         CSV_SCHEMAS,
@@ -22,9 +28,11 @@ try:
         OPENREVIEW_ID_RE,
         OPTIONAL_FILES,
         REQUIRED_FILES,
+        fold_doi,
         record_verification_tool,
     )
 except ImportError:  # pragma: no cover - supports python -m scripts.review_lint
+    from .atomic_io import atomic_write_json, read_text_with_fallback, sha256_file
     from .schema import (
         ARXIV_ID_RE,
         CSV_SCHEMAS,
@@ -33,6 +41,7 @@ except ImportError:  # pragma: no cover - supports python -m scripts.review_lint
         OPENREVIEW_ID_RE,
         OPTIONAL_FILES,
         REQUIRED_FILES,
+        fold_doi,
         record_verification_tool,
     )
 
@@ -45,7 +54,10 @@ RANGE_RE = re.compile(
     r"|(?<![A-Za-z0-9_])\[(\d+)\s*[–—-]\s*(\d+)\](?!\s*[\(:])"
 )
 
-DOI_RE = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/)?10\.\d{4,9}/\S+$", re.IGNORECASE)
+DOI_RE = re.compile(
+    r"^(?:(?:https?://(?:dx\.)?doi\.org/)?10\.\d{4,9}/\S+|cstr:\d{5}\.\d{2}\.[A-Za-z0-9._\-/]+)$",
+    re.IGNORECASE,
+)
 PLACEHOLDER_AUTHOR_RE = re.compile(
     r"authors?\s+listed\s+on|official\s+record|\bsee\s+source\b|\bunknown\s+authors?\b|\btbd\b"
     r"|官网作者|作者列表|待核实|待补充|未知作者|详见原文",
@@ -80,13 +92,16 @@ ABBREV_DOT_RE = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_SPLIT_RE = re.compile(r"[。！？!?\n]+|\.(?=\s+|$)")
-SYS_CLAIM_RE = re.compile(r"\bprisma(?!-traice\b)\b|\bsystematic\s+review\b|系统综述|系统性综述|数据库穷尽", re.IGNORECASE)
+SYS_CLAIM_RE = re.compile(
+    r"\bprisma(?!-(?:traice|ai)\b)\b|\bsystematic\s+review\b|系统综述|系统性综述|数据库穷尽",
+    re.IGNORECASE,
+)
 AI_DISCLOSURE_HEADING_RE = re.compile(
     r"AI\s*辅助|人工复核|AI\s*使用声明|AI\s+Assistance|Human\s+Verification|Transparency\s+Disclosure|AI\s+Disclosure",
     re.IGNORECASE,
 )
 AI_DISCLOSURE_BODY_RE = re.compile(
-    r"Cochrane-RAISE|PRISMA-trAIce|human_verification_status"
+    r"Cochrane[\s\-]+RAISE|PRISMA-AI|PRISMA-trAIce|human_verification_status"
     r"|人工复核|人类研究者.{0,12}(?:负责|复核|核验|审定)"
     r"|human\s+verif(?:ication|ied)|human\s+researchers?\s+(?:retain|remain)"
     r"|(?:本综述|本研究|本文).{0,24}(?:AI|大模型|智能体|LLM).{0,10}(?:辅助|协助|参与)"
@@ -124,7 +139,7 @@ def cell(row: dict, column: str) -> str:
 
 
 def normalize_doi(doi: str) -> str:
-    return re.sub(r"^https?://(?:dx\.)?doi\.org/", "", (doi or "").strip(), flags=re.IGNORECASE).lower()
+    return fold_doi(doi)
 
 
 def normalize_col_text(text: str) -> str:
@@ -169,13 +184,13 @@ def read_rows(path: Path, fields: list[str], issues: list[dict]) -> list[dict]:
         issues.append({"severity": "error", "file": path.name, "message": "missing required file"})
         return []
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
-            actual = reader.fieldnames or []
-            missing = [field for field in fields if field not in actual]
-            if missing:
-                issues.append({"severity": "error", "file": path.name, "message": f"missing columns: {missing}"})
-            return list(reader)
+        text = read_text_with_fallback(path)
+        reader = csv.DictReader(io.StringIO(text, newline=""))
+        actual = reader.fieldnames or []
+        missing = [field for field in fields if field not in actual]
+        if missing:
+            issues.append({"severity": "error", "file": path.name, "message": f"missing columns: {missing}"})
+        return list(reader)
     except (OSError, UnicodeError, csv.Error) as exc:
         issues.append({"severity": "error", "file": path.name, "message": f"cannot read CSV: {exc}"})
         return []
@@ -357,7 +372,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="Upgrade missing or incomplete Cochrane-RAISE / PRISMA-trAIce AI transparency disclosures to errors",
+        help="Upgrade missing or incomplete Cochrane RAISE 2026 / PRISMA-AI disclosures and sync drift to errors",
+    )
+    parser.add_argument(
+        "--blind-audit",
+        action="store_true",
+        help="Run blank-context deterministic audit mode with on-disk SHA-256 artifact manifest and datapackage integrity check",
     )
     args = parser.parse_args(argv)
 
@@ -1437,7 +1457,7 @@ def main(argv: list[str] | None = None) -> int:
                         }
                     )
 
-    # 12. Cochrane-RAISE / PRISMA-trAIce AI transparency disclosure checks
+    # 12. Cochrane RAISE 2026 / PRISMA-AI transparency disclosure checks (backward-compatible with PRISMA-trAIce)
     disc_sev = "error" if args.strict else "warning"
     if len(keep_ids) >= 1:
         if metadata_path.exists() and isinstance(metadata, dict) and metadata:
@@ -1447,7 +1467,7 @@ def main(argv: list[str] | None = None) -> int:
                     {
                         "severity": disc_sev,
                         "file": "metadata.json",
-                        "message": "missing ai_assistance_disclosure object (Cochrane-RAISE / PRISMA-trAIce)",
+                        "message": "missing ai_assistance_disclosure object (Cochrane RAISE 2026 / PRISMA-AI)",
                     }
                 )
             else:
@@ -1492,7 +1512,7 @@ def main(argv: list[str] | None = None) -> int:
                         "file": "review_draft.md",
                         "message": (
                             "review_draft.md prose lacks an AI assistance and human verification disclosure "
-                            "statement (Cochrane-RAISE / PRISMA-trAIce)"
+                            "statement (Cochrane RAISE 2026 / PRISMA-AI)"
                         ),
                     }
                 )
@@ -1519,6 +1539,24 @@ def main(argv: list[str] | None = None) -> int:
                                 "file": "citation_verification_report.json",
                                 "message": (
                                     f"citation verification report contains unresolved hard failures on kept records: {bad_kept}"
+                                ),
+                            }
+                        )
+                    handle_only_kept = [
+                        str(r.get("record_id") or "").strip()
+                        for r in cit_records
+                        if isinstance(r, dict)
+                        and str(r.get("record_id") or "").strip() in keep_ids
+                        and str(r.get("status") or "").strip() == "handle_resolved_title_unverified"
+                    ]
+                    if handle_only_kept:
+                        issues.append(
+                            {
+                                "severity": "warning",
+                                "file": "citation_verification_report.json",
+                                "message": (
+                                    "citation verification report has handle-resolved records whose landing-page title "
+                                    f"was not machine-readable (spot-check manually): {handle_only_kept}"
                                 ),
                             }
                         )
@@ -1589,13 +1627,39 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
 
-    if metadata_path.exists() and isinstance(metadata, dict) and isinstance(metadata.get("ai_assistance_disclosure"), dict):
+    # 15. Optional datapackage.json integrity verification (validates JSON & bus version when present)
+    dp_path = project / "datapackage.json"
+    dp_present = dp_path.is_file()
+    if dp_present:
+        try:
+            dp_obj = json.loads(dp_path.read_text(encoding="utf-8"))
+            if not isinstance(dp_obj, dict) or not isinstance(dp_obj.get("resources"), list):
+                issues.append(
+                    {
+                        "severity": "error",
+                        "file": "datapackage.json",
+                        "message": "datapackage.json is malformed (missing 'resources' list)",
+                    }
+                )
+            elif str(dp_obj.get("bus_schema_version") or "") != "3.0":
+                issues.append(
+                    {
+                        "severity": "warning",
+                        "file": "datapackage.json",
+                        "message": f"unexpected bus_schema_version='{dp_obj.get('bus_schema_version')}' (expected '3.0')",
+                    }
+                )
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            issues.append({"severity": "error", "file": "datapackage.json", "message": f"cannot parse JSON: {exc}"})
+
+    if not args.blind_audit and metadata_path.exists() and isinstance(metadata, dict) and isinstance(metadata.get("ai_assistance_disclosure"), dict):
         record_verification_tool(metadata_path, "review_lint.py")
 
     errors = sum(1 for issue in issues if issue["severity"] == "error")
     warnings = sum(1 for issue in issues if issue["severity"] == "warning")
-    report = {
+    report: dict[str, object] = {
         "project_dir": str(project),
+        "audit_mode": "blind_audit" if args.blind_audit else "standard",
         "status": "pass" if errors == 0 else "fail",
         "summary": {"errors": errors, "warnings": warnings},
         "checks": {
@@ -1607,11 +1671,33 @@ def main(argv: list[str] | None = None) -> int:
             "conflict_rows": len(conflicts),
             "coverage_audit_rows": len(coverage_audit),
             "required_files": len(REQUIRED_FILES),
+            "datapackage_present": dp_present,
         },
         "issues": issues,
     }
+    if args.blind_audit:
+        artifact_hashes: dict[str, str] = {}
+        for fname in (*CSV_SCHEMAS.keys(), "metadata.json", "review_draft.md", "datapackage.json"):
+            fpath = project / fname
+            if fpath.is_file():
+                artifact_hashes[fname] = sha256_file(fpath)
+        report["artifact_hashes"] = artifact_hashes
+        report["blind_audit_findings"] = [
+            {
+                "severity": item["severity"],
+                "file": item["file"],
+                "finding": item["message"].split(" (")[0].strip(),
+            }
+            for item in issues
+        ]
+
     report_path = Path(args.output).expanduser().resolve() if args.output else project / "review_lint_report.json"
-    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(
+        report_path,
+        report,
+        project_dir=project if report_path.parent == project else None,
+        caller="review_lint.py",
+    )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if errors == 0 else 1
 

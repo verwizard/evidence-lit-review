@@ -4,8 +4,11 @@ __pycache__/
 .pytest_cache/
 review_lint_report.json
 citation_verification_report.json
+numeric_grounding_report.json
+missing_fulltext_manifest.csv
+datapackage.json
+.evidence_state/
 .test-tmp*/
 tmp*/
 _fulltext_cache/
 _batches/
-numeric_grounding_report.json

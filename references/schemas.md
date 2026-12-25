@@ -45,12 +45,13 @@ coverage_audit.csv:
 dimension,value,n_records,n_keep,n_strong,n_partial,share_keep,flag,notes
 ```
 
-`sync_derived.py` also updates `candidate_count`, `keep_count`, `exclude_count`, `strong_count`, `partial_count`, and `final_year_complete` in `metadata.json`, syncs baseline rows and CCF tiers in `bibliometrics.csv`, exports `references.bib` (including `eprint` / `archivePrefix = {arXiv}`) and `references.csl.json`, and renders the numbered `## 参考文献` / `## References` list in `review_draft.md`.
+`sync_derived.py` also updates `candidate_count`, `keep_count`, `exclude_count`, `strong_count`, `partial_count`, and `final_year_complete` in `metadata.json`, emits the Frictionless bus contract `datapackage.json`, syncs baseline rows and CCF tiers in `bibliometrics.csv`, exports `references.bib` (including `eprint` / `archivePrefix = {arXiv}`, `@phdthesis`/`@mastersthesis` theses, and datasets) and `references.csl.json`, and renders the numbered `## 参考文献` / `## References` list in `review_draft.md` (`--bib-style auto|gbt7714-2025|gbt7714-2015|apa`).
 
 ## Controlled vocabularies and key column contracts
 
 | File | Column | Allowed values / contract |
 | :--- | :--- | :--- |
+| `screening.csv` | `doi`, `source_url` | Standard `10.xxxx/...` DOI in `doi`; for Chinese resources carrying only a CSTR persistent identifier, store `https://cstr.cn/...` in `source_url` or `CSTR:<id>` in `doi` (zero extra CSV columns) |
 | `screening.csv` | `arxiv_id`, `openreview_id` | Bare arXiv identifier (e.g., `2409.13740` or `cs/0112017`, without `arXiv:` or URL prefix) and bare OpenReview forum ID (e.g., `abcDEF123`) |
 | `screening.csv` | `pass_a_decision` | `keep`, `exclude` |
 | `screening.csv` | `pass_b_decision` | `keep`, `exclude`, `not_applicable` (use `not_applicable` when already excluded in Pass A) |
@@ -58,7 +59,7 @@ dimension,value,n_records,n_keep,n_strong,n_partial,share_keep,flag,notes
 | `screening.csv` | `full_text_status` | `full_text`, `partial_text`, `abstract_only`, `metadata_only`, `not_checked` |
 | `screening.csv` | `version_relation` | `independent`, `primary_version`, `preprint_of_published`, `conference_precursor`, `extended_journal_version`, `duplicate` |
 | `search_log.csv` | `search_mode` | `targeted`, `systematic` |
-| `search_log.csv` | `search_method` | `keyword_search`, `backward_snowball`, `forward_snowball`, `seed_import`, `manual_seed` |
+| `search_log.csv` | `search_method` | `keyword_search`, `backward_snowball`, `forward_snowball`, `co_citation`, `seed_import`, `manual_seed` |
 | `search_log.csv` | `records_exported_or_added` | Comma-separated IDs or ranges matching `screening.csv` (e.g., `R01, R03-R06`, or `none` when a query yielded 0 new unique records) |
 | `evidence_table.csv` | `technical_route` | Normalized route key matching a `technical_route` row in `evidence_matrix_by_route.csv` |
 | `evidence_table.csv` | `evidence_strength` | `strong` (full-text method + result verified), `partial` (abstract, metadata, or bounded excerpt only) |
@@ -69,11 +70,11 @@ dimension,value,n_records,n_keep,n_strong,n_partial,share_keep,flag,notes
 | `claim_registry.csv` | `claim_type` | `route`, `comparison`, `conflict`, `boundary`, `limitation`, `coverage`, `safety`, `methodological`, `other` |
 | `claim_registry.csv` | `confidence` | `high`, `moderate`, `low` (also used in `conflict_matrix.csv` and `evidence_matrix_by_route.csv`) |
 | `claim_registry.csv` | `partial_dependency` | `none`, `low`, `medium`, `high` |
-| `claim_registry.csv` | `evidence_locators` | Concrete `[ref] locator` pairs (e.g., `[1] Table 2, p. 5; [2] abstract`), never `"See evidence_table.csv"` |
+| `claim_registry.csv` | `evidence_locators` | Concrete `[N] locator` pairs (e.g., `[1] Table 2, p. 5; [2] abstract`), never `"See evidence_table.csv"` |
 | `comparison_matrix.csv` | `split_or_design`, `protocol_or_regime` | Benchmark split or empirical study design (`train/val/test`, `RCT`, `DiD`) and training/evaluation regime (`zero-shot`, `fine-tuned`, `pre-registered`) |
 | `comparison_matrix.csv` | `extra_data_comparable`, `model_scale_comparable` | `yes`, `no`, `partially`, `unclear`, `not_applicable` |
 | `bibliometrics.csv` | `venue_type` | `journal`, `conference`, `workshop`, `conference/workshop`, `book_chapter`, `preprint`, `other` |
 | `bibliometrics.csv` | `bibliometric_status` | `verified` (all applicable indicators checked), `partial` (e.g., `conference_tier` or `citation_count` verified while JIF/CAS remain unverified), `not_verified`, `not_applicable` |
-| `metadata.json` | `ai_assistance_disclosure.human_verification_status` | `pending`, `spot_checked`, `fully_verified` (Cochrane-RAISE / PRISMA-trAIce transparency disclosure) |
+| `metadata.json` | `ai_assistance_disclosure.human_verification_status` | `pending`, `spot_checked`, `fully_verified` (Cochrane RAISE 2026 / PRISMA-AI transparency disclosure; backward-compatible with legacy `PRISMA-trAIce`) |
 
 Do not infer journal metrics (`journal_impact_factor`, `cas_quartile`) for conference or workshop papers. Citation counts must include `citation_as_of` and `citation_source`.

@@ -1,4 +1,4 @@
-# Evidence Lit Review (`v3.2.0`)
+# Evidence Lit Review (`v3.3.0`)
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md"><strong>简体中文</strong></a>
@@ -8,12 +8,12 @@
   <a href="https://github.com/verwizard/evidence-lit-review/actions/workflows/test.yml"><img src="https://github.com/verwizard/evidence-lit-review/actions/workflows/test.yml/badge.svg" alt="Tests CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Python-3.8%E2%80%933.12%20(stdlib--only)-brightgreen.svg" alt="Python 3.8-3.12 stdlib-only">
-  <img src="https://img.shields.io/badge/Agent%20Skills-v3.2.0-purple.svg" alt="Agent Skills v3.2.0">
+  <img src="https://img.shields.io/badge/Agent%20Skills-v3.3.0-purple.svg" alt="Agent Skills v3.3.0">
 </p>
 
-`evidence-lit-review`（原 `lit-review-v2`）是一个遵循开放 Agent Skills 规范（原生适配 **Codex**，同时兼容 **Antigravity**、**Claude Code**、**Cursor** 等宿主环境）的可追溯证据文献综述 Skill，面向 STEM、人工智能与实证研究深度优化。你提供研究主题和范围要求，Agent 负责多源学术检索与前后向引文滚雪球、预印本自动升版、双层无损/自适应开放全文与主表抽提、两阶段筛选、面向 `>= 10` 篇综述的 Map-Reduce 分批防漂移抽取、确定性数字回源核验、综合技术路线与异质性冲突、自动富集会议分级与被引频次、核验正式出版 DOI 与撤稿状态，并按 **Cochrane-RAISE / PRISMA-trAIce** 规范完成 AI 透明度披露与一致性门禁校验。
+`evidence-lit-review`（原 `lit-review-v2`）是一个遵循开放 Agent Skills 规范（原生适配 **Codex**，同时兼容 **Antigravity**、**Claude Code**、**Cursor** 等宿主环境）的可追溯证据文献综述 Skill，面向 STEM、人工智能与实证研究深度优化。你提供研究主题和范围要求，Agent 负责多源学术检索、前后向滚雪球与共引拓扑扩展、ARISMA 哨兵集召回校验、预印本自动升版、中英双语双层无损/自适应全文与主表抽提、两阶段筛选、面向 `>= 10` 篇综述的 Map-Reduce 分批防漂移抽取、确定性数字回源核验、综合技术路线与异质性冲突、自动富集会议分级与被引频次、跨 Crossref / OpenAlex / 知网 `doi.org` / CSTR 核验引文真伪与撤稿状态，支持按国家标准 **`GB/T 7714—2025`**（兼容 `2015` 档）渲染参考文献，并按 **Cochrane RAISE 2026 / PRISMA-AI** 规范完成 AI 透明度披露与空白上下文盲审门禁校验。
 
-本仓库全部 **10 个确定性 CLI 工具**坚守 **100% Python 标准库核心零强制第三方依赖**（兼容 Python `3.8–3.12` 以及 Windows / macOS / Linux；`fetch_open_fulltext.py` 在需要解析纯 PDF 时可自动复用本地已安装的 `pymupdf`/`pypdf`/`pdfplumber`）。
+本仓库全部 **11 个确定性 CLI 工具**坚守 **100% Python 标准库核心零强制第三方依赖**（兼容 Python `3.8–3.12`、`python -I` 隔离执行以及 Windows 编码/文件锁安全原子写；`fetch_open_fulltext.py` 在需要解析纯 PDF 时可自动复用本地已安装的 `pymupdf`/`pypdf`/`pdfplumber`）。
 
 ---
 
@@ -97,13 +97,13 @@ git -C "$HOME/.codex/skills/evidence-lit-review" pull
 
 Agent 会新建一个独立的 `v3.0` 综述项目文件夹。建议优先查看以下 5 个核心交付物：
 
-1. `review_draft.md`：最终综述正文、Cochrane-RAISE / PRISMA-trAIce 第 `2.1` 节透明披露声明以及自动渲染的完整编号参考文献表。
-2. `screening.csv`：全项目唯一的书目真源（原生支持 `doi`、`arxiv_id`、`openreview_id`）及 Pass A / Pass B 两阶段纳排决定与理由。
+1. `review_draft.md`：最终综述正文、Cochrane RAISE 2026 / PRISMA-AI 第 `2.1` 节透明披露声明以及自动渲染的完整编号参考文献表（中文默认 `GB/T 7714—2025`，兼容 `2015` 与英文 `APA`）。
+2. `screening.csv`：全项目唯一的书目真源（原生支持 `doi`、`arxiv_id`、`openreview_id` 与零增列 CSTR 识别）及 Pass A / Pass B 两阶段纳排决定与理由。
 3. `evidence_table.csv`：精简无重复书目列的 21 列逐篇分析证据表（数据集、方法、对比基线、关键结果、局限、解耦质量评分及具体章节页码定位 `evidence_locator`）。
-4. `numeric_grounding_report.json` 与 `citation_verification_report.json`：对照 `_fulltext_cache/*.full.md` 的四级确定性数字回源核验报告，以及联网对照 Crossref / OpenAlex / arXiv / OpenReview 的引文真伪、标题相似度（拦截嵌合体伪造引文）与撤稿核验报告（正式出版 DOI 优先核验）。
-5. `review_lint_report.json`：表结构、跨表外键、引用覆盖、反样板化、GRADE 逻辑与 `--strict` AI 透明度披露门禁报告。
+4. `numeric_grounding_report.json` 与 `citation_verification_report.json`：对照 `_fulltext_cache/*.full.md` 的四级确定性数字回源核验报告，以及联网对照 Crossref / OpenAlex / 知网 `doi.org` / CSTR / arXiv / OpenReview 的双语引文真伪与撤稿核验报告。
+5. `review_lint_report.json` 与 `datapackage.json`：表结构、跨表外键、引用覆盖、反敷衍、GRADE 逻辑与 `--strict` / `--blind-audit` 门禁报告，以及项目级 Frictionless 数据契约文件。
 
-配套审计与书目文件：`search_log.csv`、`claim_registry.csv`、`comparison_matrix.csv`、`evidence_matrix_by_route.csv`、`conflict_matrix.csv`、`reference_map.csv`、`coverage_audit.csv`、`bibliometrics.csv`、`references.bib`、`references.csl.json`、`metadata.json`。
+配套审计与书目文件：`search_log.csv`、`claim_registry.csv`、`comparison_matrix.csv`、`evidence_matrix_by_route.csv`、`conflict_matrix.csv`、`reference_map.csv`、`coverage_audit.csv`、`bibliometrics.csv`、`missing_fulltext_manifest.csv`（付费墙缺全文 BYOP 提示清单）、`references.bib`、`references.csl.json`、`metadata.json`。
 
 ---
 
@@ -118,10 +118,11 @@ Agent 会新建一个独立的 `v3.0` 综述项目文件夹。建议优先查看
 - `scripts/upsert_records.py`：面向 10 张 `v3.0` 宽表的 JSON/JSONL/stdin 增量 Upsert 工具，支持主键合并、部分字段补丁、列名拼写拦截、枚举校验与跨平台 UTF-8 BOM 落盘。
 - `scripts/sync_derived.py`：确定性生成 `reference_map.csv`、`coverage_audit.csv`、`bibliometrics.csv` 基础分级行、`references.bib`、`references.csl.json` 与正文参考文献表，并支持 `--import-bib` 导入种子 `.bib`。
 - `scripts/verify_numeric_grounding.py`：确定性四级数字回源核验器（精确、百分比缩放、四舍五入、局部表/段差值与倍数派生），跨 `evidence_table.csv`、`claim_registry.csv` 与 `review_draft.md` 拦截数字微幻觉。
-- `scripts/verify_citations.py`：正式出版 DOI 优先的跨库引文真伪与撤稿核验引擎。
-- `scripts/review_lint.py`：结构、词表、跨表一致性、反敷衍、数字回源联动提示、GRADE 降级提示与 Cochrane-RAISE / PRISMA-trAIce `--strict` 门禁校验。
+- `scripts/verify_citations.py`：中英双语正式出版 DOI 优先的跨库引文核验引擎（支持 Crossref / OpenAlex / 知网 `doi.org` / CSTR / arXiv / OpenReview）。
+- `scripts/review_lint.py`：结构、词表、跨表一致性、反敷衍、数字回源联动提示、GRADE 降级提示与 Cochrane RAISE 2026 / PRISMA-AI `--strict` / `--blind-audit` 门禁校验。
+- `scripts/review_status.py`：30 秒冷启动项目状态 JSON 摘要与 `--doctor` 零成本环境自检工具。
 - `scripts/migrate_v2_to_v3.py`：将旧版 `lit-review-v2`（`v2.0`–`v2.2`）项目一键无损迁移至 `v3.0` 结构。
-- `scripts/schema.py`：统一定义 `v3.0` 10 表 Schema、受控枚举词表与精准过滤的 CCF 会议分级规则。
+- `scripts/atomic_io.py`、`scripts/datapackage_v3.json`、`scripts/schema.py`：Windows 编码与锁安全原子读写（`.csv` 保留 `utf-8-sig` BOM + `WinError` 退避重试 + `GB18030` 回退解码）、内置 Frictionless 数据总线契约与 10 表 Schema。
 - `references/`：工作流红线与降级 SOP（`workflow.md`）、10 表字段与枚举契约（`schemas.md`）、校准微示例（`mini-example.md`）、CLI 参数手册（`scripts-cli.md`）、学术 MCP 协同指南（`mcp-integration.md`）与 Map-Reduce 分批协议（`map-reduce-protocol.md`）。
 - `evals/evals.json`：30 组中英双语触发路由评测用例与 4 组端到端执行契约基准。
 - `tests/`：脚本功能与离线 Mock 测试（`test_scripts.py`）及包规范一致性自检（`test_skill_spec.py`）。
@@ -146,12 +147,13 @@ python "$SkillDir\scripts\fetch_open_fulltext.py" "D:\review-project" --update-s
 python "$SkillDir\scripts\plan_extract_batches.py" "D:\review-project" --plan --batch-size 4 --routes "route-a,route-b"
 python "$SkillDir\scripts\plan_extract_batches.py" "D:\review-project" --merge --strict-enums
 
-# 4. 运行数字回源核验、富集计量指标、同步派生表、核验引文并运行严格门禁
+# 4. 运行环境体检、数字回源核验、富集计量指标、同步派生表、核验引文并运行盲审严格门禁
+python "$SkillDir\scripts\review_status.py" --doctor
 python "$SkillDir\scripts\verify_numeric_grounding.py" "D:\review-project"
 python "$SkillDir\scripts\lit_search.py" "D:\review-project" --enrich-bibliometrics --mailto "you@example.edu"
-python "$SkillDir\scripts\sync_derived.py" "D:\review-project" --assign-missing-refs
+python "$SkillDir\scripts\sync_derived.py" "D:\review-project" --assign-missing-refs --bib-style auto
 python "$SkillDir\scripts\verify_citations.py" "D:\review-project" --mailto "you@example.edu"
-python "$SkillDir\scripts\review_lint.py" "D:\review-project" --strict
+python "$SkillDir\scripts\review_lint.py" "D:\review-project" --blind-audit --strict
 ```
 
 在仓库根目录运行全量自动化测试：
@@ -167,4 +169,4 @@ python -m unittest discover -s tests -v
 - 定向检索结果称为 `targeted evidence review`（定向证据综述）；除非用户提供完整可复现的系统检索协议与全量导出记录，否则绝不声称 PRISMA 系统综述或数据库穷尽覆盖。
 - 论文、真实作者、DOI、`arxiv_id` / `openreview_id`、实验结果和 `evidence_locator` 必须可核查；核验过全文具体章节图表才可标 `strong`，仅核对摘要或元数据必须标 `partial` 并分离 `verified:` 与 `not_verified:`。
 - 数据集、划分/研究设计（`split_or_design`）、协议/机制（`protocol_or_regime`）、额外数据或模型规模不一致时，禁止按单一指标强行排名。
-- 遵循 Cochrane-RAISE / PRISMA-trAIce 披露规范记录 AI 辅助环节与已运行核验工具，人工复核完成前如实保持 `human_verification_status: "pending"`。
+- 遵循 Cochrane RAISE 2026 / PRISMA-AI 披露规范记录 AI 辅助环节与已运行核验工具，人工复核完成前如实保持 `human_verification_status: "pending"`（向后兼容存量 `PRISMA-trAIce` 项目）。

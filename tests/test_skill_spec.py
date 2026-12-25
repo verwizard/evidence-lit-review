@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -12,9 +14,23 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from scripts.schema import CSV_SCHEMAS, ENUM_SCHEMAS, HUMAN_VERIFICATION_STATUSES
+from scripts.schema import CSV_SCHEMAS, DATAPACKAGE_TEMPLATE_PATH, ENUM_SCHEMAS, HUMAN_VERIFICATION_STATUSES
 
 PRE_RENAME_CHECKOUT_NAMES = {"lit-review-v2", "lit-review-v2-codex-skill"}
+ALL_CLI_SCRIPTS = (
+    "scripts/init_review_project.py",
+    "scripts/review_status.py",
+    "scripts/lit_search.py",
+    "scripts/fetch_open_fulltext.py",
+    "scripts/plan_extract_batches.py",
+    "scripts/upsert_records.py",
+    "scripts/sync_derived.py",
+    "scripts/verify_numeric_grounding.py",
+    "scripts/verify_citations.py",
+    "scripts/review_lint.py",
+    "scripts/migrate_v2_to_v3.py",
+)
+PORTABLE_FRONTMATTER_KEYS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 
 
 def parse_simple_yaml(raw: str) -> dict:
@@ -62,10 +78,16 @@ class SkillSpecTests(unittest.TestCase):
             f"Directory '{PACKAGE_ROOT.name}' should match skill name '{name}' (or transitional repo checkout)",
         )
 
+        self.assertTrue(
+            set(fm.keys()).issubset(PORTABLE_FRONTMATTER_KEYS),
+            f"Non-portable frontmatter keys found: {set(fm.keys()) - PORTABLE_FRONTMATTER_KEYS}",
+        )
         desc = fm.get("description", "")
-        self.assertTrue(1 <= len(desc) <= 1024)
+        self.assertTrue(220 <= len(desc) <= 420, f"description length {len(desc)} outside dual-zone 220-420 budget")
+        self.assertNotIn("<", desc, "description must not contain '<' angle brackets")
+        self.assertNotIn(">", desc, "description must not contain '>' angle brackets")
         self.assertTrue(desc.startswith("Builds "), "description should use third-person present tense")
-        self.assertRegex(desc, r"[\u4e00-\u9fff]", "description should include Chinese trigger anchors")
+        self.assertRegex(desc[:160], r"[\u4e00-\u9fff]", "first 160-char safe prefix must include Chinese trigger anchor")
         self.assertIn("Use when", desc)
         self.assertIn("Do not use", desc)
 
@@ -155,18 +177,7 @@ class SkillSpecTests(unittest.TestCase):
 
     def test_all_cli_scripts_and_references_are_linked_in_skill_md(self) -> None:
         skill_md = (PACKAGE_ROOT / "SKILL.md").read_text(encoding="utf-8")
-        for script_name in (
-            "scripts/init_review_project.py",
-            "scripts/lit_search.py",
-            "scripts/fetch_open_fulltext.py",
-            "scripts/plan_extract_batches.py",
-            "scripts/upsert_records.py",
-            "scripts/sync_derived.py",
-            "scripts/verify_numeric_grounding.py",
-            "scripts/verify_citations.py",
-            "scripts/review_lint.py",
-            "scripts/migrate_v2_to_v3.py",
-        ):
+        for script_name in ALL_CLI_SCRIPTS:
             self.assertIn(f"({script_name})", skill_md, f"{script_name} should be linked from SKILL.md")
             self.assertTrue((PACKAGE_ROOT / script_name).is_file())
         for ref_name in (
@@ -179,6 +190,89 @@ class SkillSpecTests(unittest.TestCase):
         ):
             self.assertIn(f"({ref_name})", skill_md, f"{ref_name} should be linked from SKILL.md")
             self.assertTrue((PACKAGE_ROOT / ref_name).is_file())
+
+    def test_all_scripts_run_under_python_isolated_mode(self) -> None:
+        """Verify every CLI script executes --help cleanly under `python -I` isolated mode."""
+        for rel_script in ALL_CLI_SCRIPTS:
+            script_path = PACKAGE_ROOT / rel_script
+            proc = subprocess.run(
+                [sys.executable, "-I", str(script_path), "--help"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"`python -I {rel_script} --help` failed (rc={proc.returncode}): {proc.stderr}",
+            )
+            self.assertIn("usage:", proc.stdout.lower(), f"Missing usage output for {rel_script}")
+
+    def test_scripts_cli_md_matches_argparse_flags(self) -> None:
+        """Bidirectional Doc-Script contract check: documented CLI flags match real argparse flags."""
+        cli_doc = (PACKAGE_ROOT / "references" / "scripts-cli.md").read_text(encoding="utf-8")
+        sections = re.split(r"(?m)^##\s+\d+\.\s+", cli_doc)[1:]
+        doc_by_script: dict[str, str] = {}
+        for sec in sections:
+            m = re.search(r"\(`([a-z0-9_]+\.py)`\)", sec.splitlines()[0])
+            if m:
+                doc_by_script[m.group(1)] = sec
+
+        for rel_script in ALL_CLI_SCRIPTS:
+            fname = Path(rel_script).name
+            self.assertIn(fname, doc_by_script, f"{fname} missing section in references/scripts-cli.md")
+            wide_env = dict(os.environ)
+            wide_env["COLUMNS"] = "240"
+            proc = subprocess.run(
+                [sys.executable, "-I", str(PACKAGE_ROOT / rel_script), "--help"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=wide_env,
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0)
+            actual_flags = set(re.findall(r"--[a-z][a-z0-9\-]+", proc.stdout)) - {"--help"}
+            doc_flags = set(re.findall(r"--[a-z][a-z0-9\-]+", doc_by_script[fname])) - {"--help"}
+            stale_doc_flags = doc_flags - actual_flags
+            missing_doc_flags = actual_flags - doc_flags
+            self.assertEqual(
+                stale_doc_flags,
+                set(),
+                f"{fname} documents non-existent CLI flag(s) in scripts-cli.md: {sorted(stale_doc_flags)}",
+            )
+            self.assertEqual(
+                missing_doc_flags,
+                set(),
+                f"{fname} has undocumented argparse flag(s) missing from scripts-cli.md: {sorted(missing_doc_flags)}",
+            )
+
+    def test_datapackage_v3_matches_schema_py(self) -> None:
+        self.assertTrue(DATAPACKAGE_TEMPLATE_PATH.is_file(), "scripts/datapackage_v3.json must exist")
+        dp = json.loads(DATAPACKAGE_TEMPLATE_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(dp.get("bus_schema_version"), "3.0")
+        resources = {r["path"]: r for r in dp.get("resources") or []}
+        self.assertEqual(set(resources.keys()), set(CSV_SCHEMAS.keys()))
+        for table_name, cols in CSV_SCHEMAS.items():
+            dp_fields = [f["name"] for f in resources[table_name]["schema"]["fields"]]
+            self.assertEqual(dp_fields, cols, f"datapackage_v3.json columns mismatch for {table_name}")
+            enum_map = ENUM_SCHEMAS.get(table_name, {})
+            field_by_name = {f["name"]: f for f in resources[table_name]["schema"]["fields"]}
+            for col, allowed in enum_map.items():
+                dp_enum = set((field_by_name[col].get("constraints") or {}).get("enum") or [])
+                self.assertEqual(dp_enum, allowed, f"datapackage_v3.json enum mismatch for {table_name}.{col}")
+
+    def test_bilingual_readme_version_and_anchors_synced(self) -> None:
+        fm, _ = load_skill_frontmatter()
+        version = fm["metadata"]["version"]
+        for readme_name in ("README.md", "README.zh-CN.md"):
+            text = (PACKAGE_ROOT / readme_name).read_text(encoding="utf-8")
+            self.assertIn(f"v{version}", text, f"{readme_name} missing current version v{version}")
+            for script_name in ALL_CLI_SCRIPTS:
+                self.assertIn(script_name, text, f"{readme_name} missing reference to {script_name}")
 
     def test_evals_json_matches_skill_and_benchmark_contract(self) -> None:
         fm, _ = load_skill_frontmatter()

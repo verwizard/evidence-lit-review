@@ -13,9 +13,15 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 try:
+    from atomic_io import atomic_write_json, read_csv_rows
     from schema import record_verification_tool
 except ImportError:  # pragma: no cover
+    from .atomic_io import atomic_write_json, read_csv_rows
     from .schema import record_verification_tool
 
 FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
@@ -149,13 +155,6 @@ class CandidateNumber:
 
 def cell(row: dict, col: str) -> str:
     return (row.get(col) or "").strip()
-
-
-def read_csv_rows(path: Path) -> list[dict[str, str]]:
-    if not path.exists():
-        return []
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
 
 
 def parse_refs_from_text(text: str) -> set[int]:
@@ -794,7 +793,12 @@ def main(argv: list[str] | None = None) -> int:
 
     report = verify_project(project, cache_dir=cache_dir, record_filter=rec_filter)
     out_path = Path(args.output).expanduser().resolve() if args.output else (project / "numeric_grounding_report.json")
-    out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(
+        out_path,
+        report,
+        project_dir=project if out_path.parent == project else None,
+        caller="verify_numeric_grounding.py",
+    )
     record_verification_tool(project / "metadata.json", "verify_numeric_grounding.py")
     print(json.dumps(report, ensure_ascii=False, indent=2))
 

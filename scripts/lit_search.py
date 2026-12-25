@@ -16,23 +16,34 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections import Counter
 from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 try:
+    from atomic_io import atomic_write_csv, atomic_write_json, install_loopback_no_proxy, read_csv_rows
     from schema import (
         ARXIV_ID_RE,
         CSV_SCHEMAS,
         extract_arxiv_and_openreview,
+        extract_cstr_id,
+        fold_doi,
         match_ccf_conference_tier,
         record_verification_tool,
     )
 except ImportError:  # pragma: no cover
+    from .atomic_io import atomic_write_csv, atomic_write_json, install_loopback_no_proxy, read_csv_rows
     from .schema import (
         ARXIV_ID_RE,
         CSV_SCHEMAS,
         extract_arxiv_and_openreview,
+        extract_cstr_id,
+        fold_doi,
         match_ccf_conference_tier,
         record_verification_tool,
     )
@@ -59,19 +70,14 @@ def cell(row: dict, col: str) -> str:
     return (row.get(col) or "").strip()
 
 
-def read_csv_rows(path: Path) -> list[dict[str, str]]:
-    if not path.exists():
-        return []
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
-
-
-def write_csv_rows(path: Path, fieldnames: list[str], rows: list[dict[str, object]]) -> None:
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({field: row.get(field, "") for field in fieldnames})
+def write_csv_rows(
+    path: Path,
+    fieldnames: list[str],
+    rows: list[dict[str, object]],
+    *,
+    project_dir: Path | None = None,
+) -> None:
+    atomic_write_csv(path, fieldnames, rows, project_dir=project_dir, caller="lit_search.py")
 
 
 def normalize_doi(doi: str) -> str:
@@ -91,7 +97,7 @@ def normalize_title(title: str) -> str:
 def build_headers(mailto: str | None = None, s2_api_key: str | None = None) -> dict[str, str]:
     contact = f" (mailto:{mailto})" if mailto else ""
     headers = {
-        "User-Agent": f"evidence-lit-review-search/3.1.1{contact}",
+        "User-Agent": f"evidence-lit-review-search/3.3.0{contact}",
         "Accept": "application/json, application/atom+xml;q=0.9, */*;q=0.8",
     }
     if s2_api_key:
@@ -1391,9 +1397,209 @@ def upgrade_project_preprints(
     }
 
 
+def run_co_citation_expansion(
+    screening: list[dict[str, str]],
+    *,
+    only_kept: bool,
+    record_ids: set[str] | None,
+    min_co_citations: int,
+    start_year: int | None,
+    end_year: int | None,
+    max_results: int,
+    headers: dict[str, str],
+    mailto: str | None,
+    timeout: float,
+) -> tuple[list[dict[str, object]], int, int, str, str | None]:
+    """Expand foundational papers co-cited by >= min_co_citations seeds in screening.csv."""
+    seeds: list[dict[str, str]] = []
+    for r in screening:
+        rid = cell(r, "record_id")
+        if not rid:
+            continue
+        if record_ids and rid not in record_ids:
+            continue
+        if only_kept and cell(r, "final_decision") != "keep":
+            continue
+        seeds.append(r)
+    seeds = seeds[:25]
+    if not seeds:
+        return [], 0, 0, "OpenAlex Co-Citation Graph", "no_seed_records"
+
+    ref_wid_counts: Counter[str] = Counter()
+    ref_doi_counts: Counter[str] = Counter()
+    seed_wids: set[str] = set()
+    oa_failed = False
+
+    for seed in seeds:
+        rid = cell(seed, "record_id")
+        if not oa_failed:
+            work, err = resolve_seed_to_openalex_work(rid, screening, headers=headers, mailto=mailto, timeout=timeout)
+            if work:
+                wid = str(work.get("id") or "").rsplit("/", 1)[-1]
+                if wid.startswith("W"):
+                    seed_wids.add(wid)
+                refs = {
+                    r.rsplit("/", 1)[-1]
+                    for r in (work.get("referenced_works") or [])
+                    if isinstance(r, str) and r.rsplit("/", 1)[-1].startswith("W")
+                }
+                for rw in refs:
+                    ref_wid_counts[rw] += 1
+                continue
+            if err and "429" in err:
+                oa_failed = True
+
+        seed_doi = normalize_doi(cell(seed, "doi"))
+        if seed_doi and not seed_doi.lower().startswith("10.48550/arxiv."):
+            cr_url = f"{CROSSREF_WORKS_URL}/{urllib.parse.quote(seed_doi, safe='')}"
+            if mailto:
+                cr_url += f"?{urllib.parse.urlencode({'mailto': mailto})}"
+            st, body, _ = http_get_text(cr_url, headers=headers, timeout=timeout)
+            if st == 200 and body:
+                try:
+                    msg = json.loads(body).get("message") or {}
+                    ref_dois = {
+                        fold_doi(str(ref.get("DOI") or ""))
+                        for ref in (msg.get("reference") or [])
+                        if isinstance(ref, dict) and ref.get("DOI")
+                    }
+                    for rd in ref_dois:
+                        if rd:
+                            ref_doi_counts[rd] += 1
+                except json.JSONDecodeError:
+                    pass
+
+    items: list[dict[str, object]] = []
+    threshold = max(1, min_co_citations)
+    qualifying_wids = [
+        wid for wid, cnt in ref_wid_counts.most_common() if cnt >= threshold and wid not in seed_wids
+    ]
+    if qualifying_wids:
+        batch = qualifying_wids[: min(50, max(max_results * 2, 20))]
+        filters = [f"openalex:{'|'.join(batch)}"]
+        if start_year:
+            filters.append(f"from_publication_date:{start_year}-01-01")
+        if end_year:
+            filters.append(f"to_publication_date:{end_year}-12-31")
+        params = _oa_params(
+            {"filter": ",".join(filters), "per-page": str(len(batch))},
+            mailto,
+        )
+        st, body, err = http_get_text(f"{OPENALEX_WORKS_URL}?{urllib.parse.urlencode(params)}", headers=headers, timeout=timeout)
+        if st == 200 and body:
+            parsed_by_wid: dict[str, dict[str, object]] = {}
+            for w in json.loads(body).get("results") or []:
+                parsed = parse_openalex_work(w)
+                if parsed and parsed.get("openalex_id"):
+                    wid = str(parsed["openalex_id"]).rsplit("/", 1)[-1]
+                    parsed_by_wid[wid] = parsed
+            for wid in batch:
+                if wid in parsed_by_wid:
+                    items.append(parsed_by_wid[wid])
+            return items[:max_results], len(seeds), len(qualifying_wids), "OpenAlex Co-Citation Graph", None
+        return [], len(seeds), len(qualifying_wids), "OpenAlex Co-Citation Graph", err or f"HTTP {st}"
+
+    qualifying_dois = [d for d, cnt in ref_doi_counts.most_common() if cnt >= threshold]
+    if qualifying_dois:
+        for d in qualifying_dois[:max_results]:
+            cr_url = f"{CROSSREF_WORKS_URL}/{urllib.parse.quote(d, safe='')}"
+            if mailto:
+                cr_url += f"?{urllib.parse.urlencode({'mailto': mailto})}"
+            st, body, _ = http_get_text(cr_url, headers=headers, timeout=timeout)
+            if st == 200 and body:
+                try:
+                    msg = json.loads(body).get("message") or {}
+                    parsed = parse_crossref_item(msg)
+                    if parsed:
+                        yr = str(parsed.get("year") or "")
+                        if yr.isdigit():
+                            if (start_year and int(yr) < start_year) or (end_year and int(yr) > end_year):
+                                continue
+                        items.append(parsed)
+                except json.JSONDecodeError:
+                    pass
+        return items[:max_results], len(seeds), len(qualifying_dois), "Crossref Co-Citation Graph", None
+
+    return [], len(seeds), 0, "OpenAlex Co-Citation Graph", None
+
+
+def check_sentinel_dois(sentinel_expr: str, screening: list[dict[str, str]]) -> dict[str, object]:
+    """Verify recall of user-supplied must-cite sentinel papers (ARISMA sentinel check)."""
+    tokens = [tok.strip() for tok in (sentinel_expr or "").split(",") if tok.strip()]
+    matched_items: list[dict[str, object]] = []
+    missing_items: list[str] = []
+
+    indexed_rows: list[dict[str, str]] = []
+    for r in screening:
+        rid = cell(r, "record_id")
+        if not rid:
+            continue
+        indexed_rows.append(
+            {
+                "record_id": rid,
+                "final_decision": cell(r, "final_decision"),
+                "doi": fold_doi(cell(r, "doi")),
+                "arxiv": base_arxiv_id(cell(r, "arxiv_id")),
+                "openreview": cell(r, "openreview_id"),
+                "cstr": extract_cstr_id(cell(r, "doi"), cell(r, "source_url")).lower(),
+                "title": normalize_title(cell(r, "title")),
+            }
+        )
+
+    for tok in tokens:
+        tok_doi = fold_doi(tok)
+        tok_ax = base_arxiv_id(tok) if (tok.lower().startswith("arxiv:") or ARXIV_ID_RE.fullmatch(tok) or "arxiv.org/" in tok.lower()) else ""
+        if "arxiv.org/" in tok.lower():
+            ax_ex, _ = extract_arxiv_and_openreview("", tok)
+            tok_ax = base_arxiv_id(ax_ex)
+        tok_cstr = extract_cstr_id(tok, tok).lower()
+        tok_title = normalize_title(tok)
+        hit_row: dict[str, str] | None = None
+        matched_by = ""
+        for idx_r in indexed_rows:
+            if tok_doi and idx_r["doi"] and tok_doi == idx_r["doi"]:
+                hit_row, matched_by = idx_r, "doi"
+                break
+            if tok_ax and idx_r["arxiv"] and tok_ax == idx_r["arxiv"]:
+                hit_row, matched_by = idx_r, "arxiv_id"
+                break
+            if tok_cstr and idx_r["cstr"] and tok_cstr == idx_r["cstr"]:
+                hit_row, matched_by = idx_r, "cstr"
+                break
+            if idx_r["openreview"] and tok == idx_r["openreview"]:
+                hit_row, matched_by = idx_r, "openreview_id"
+                break
+            if len(tok_title) >= 12 and idx_r["title"] and SequenceMatcher(None, tok_title, idx_r["title"]).ratio() >= 0.90:
+                hit_row, matched_by = idx_r, "title"
+                break
+        if hit_row:
+            matched_items.append(
+                {
+                    "sentinel": tok,
+                    "record_id": hit_row["record_id"],
+                    "final_decision": hit_row["final_decision"],
+                    "matched_by": matched_by,
+                }
+            )
+        else:
+            missing_items.append(tok)
+
+    total = len(tokens)
+    matched = len(matched_items)
+    return {
+        "total": total,
+        "matched": matched,
+        "missing": len(missing_items),
+        "recall_rate": round(matched / total, 4) if total > 0 else 1.0,
+        "matched_items": matched_items,
+        "missing_items": missing_items,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    install_loopback_no_proxy()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project_dir", help="Path to the evidence-lit-review v3.0 project directory")
     parser.add_argument("--query", default=None, help="Keyword search query string")
@@ -1414,6 +1620,27 @@ def main(argv: list[str] | None = None) -> int:
         help="Snowball traversal direction (default: both)",
     )
     parser.add_argument(
+        "--co-citation",
+        action="store_true",
+        help="Expand foundational papers co-cited by >= --min-co-citations seeds in screening.csv (logs search_method='co_citation')",
+    )
+    parser.add_argument(
+        "--min-co-citations",
+        type=int,
+        default=2,
+        help="Minimum co-citation count across seeds for --co-citation expansion (default: 2)",
+    )
+    parser.add_argument(
+        "--sentinel-dois",
+        default=None,
+        help="Comma-separated must-cite sentinel DOIs, arXiv IDs, OpenReview IDs, or titles for ARISMA recall checking",
+    )
+    parser.add_argument(
+        "--fail-on-missing-sentinels",
+        action="store_true",
+        help="Exit non-zero if any paper in --sentinel-dois is missing from screening.csv",
+    )
+    parser.add_argument(
         "--upgrade-preprints",
         action="store_true",
         help="Batch-check preprint rows in screening.csv against OpenAlex/Crossref and upgrade published versions in place",
@@ -1421,12 +1648,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--only-kept",
         action="store_true",
-        help="Limit --upgrade-preprints to screening.csv rows with final_decision='keep'",
+        help="Limit --upgrade-preprints or --co-citation to screening.csv rows with final_decision='keep'",
     )
     parser.add_argument(
         "--records",
         default=None,
-        help="Comma-separated record_ids to check during --upgrade-preprints (e.g. R01,R15)",
+        help="Comma-separated record_ids to target during --upgrade-preprints or --co-citation (e.g. R01,R15)",
     )
     parser.add_argument(
         "--dry-run",
@@ -1446,9 +1673,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=25.0, help="Per-request HTTP timeout in seconds (default: 25.0)")
     args = parser.parse_args(argv)
 
-    if not any((args.query, args.snowball_from, args.upgrade_preprints, args.enrich_bibliometrics)):
+    if not any(
+        (
+            args.query,
+            args.snowball_from,
+            args.co_citation,
+            args.sentinel_dois,
+            args.upgrade_preprints,
+            args.enrich_bibliometrics,
+        )
+    ):
         raise SystemExit(
-            "Specify at least one action: --query, --snowball-from, --upgrade-preprints, or --enrich-bibliometrics"
+            "Specify at least one action: --query, --snowball-from, --co-citation, --sentinel-dois, "
+            "--upgrade-preprints, or --enrich-bibliometrics"
         )
 
     project = Path(args.project_dir).expanduser().resolve()
@@ -1674,14 +1911,62 @@ def main(argv: list[str] | None = None) -> int:
                 search_log.append(q_row)
                 actions_report.append({"search_id": qid, "seed": seed, "direction": dir_key, "source": src_graph_label, "added": len(added_ids), "error": dir_err})
 
-    if args.query or args.snowball_from:
-        write_csv_rows(sc_path, CSV_SCHEMAS["screening.csv"], screening)
-        write_csv_rows(sl_path, CSV_SCHEMAS["search_log.csv"], search_log)
+    if args.co_citation:
+        target_rids = {tok.strip() for tok in (args.records or "").split(",") if tok.strip()} or None
+        co_items, n_seeds, n_qualifying, co_source, co_err = run_co_citation_expansion(
+            screening,
+            only_kept=args.only_kept,
+            record_ids=target_rids,
+            min_co_citations=args.min_co_citations,
+            start_year=start_year,
+            end_year=end_year,
+            max_results=args.max_results,
+            headers=headers,
+            mailto=args.mailto,
+            timeout=args.timeout,
+        )
+        qid = next_search_id(search_log)
+        added_ids = append_candidates(co_items, screening, deduper, search_id=qid, source_label=co_source)
+        total_added += len(added_ids)
+        q_row = {f: "" for f in CSV_SCHEMAS["search_log.csv"]}
+        q_row.update(
+            {
+                "search_id": qid,
+                "search_mode": search_mode,
+                "search_method": "co_citation",
+                "source": co_source,
+                "query_or_seed": f"Co-citation expansion across {n_seeds} screening seed(s) (min_co_citations={args.min_co_citations})",
+                "search_date": today,
+                "start_year": str(start_year or ""),
+                "end_year": str(end_year or ""),
+                "filters": f"min_co_citations={args.min_co_citations}; years={start_year}-{end_year}",
+                "hit_count": str(n_qualifying),
+                "records_exported_or_added": ", ".join(added_ids) if added_ids else "none",
+                "stopping_rule_note": f"Top {args.max_results} co-cited foundational works deduplicated.",
+                "notes": f"Error: {co_err}" if co_err else f"Added {len(added_ids)} unique co-cited candidates.",
+            }
+        )
+        search_log.append(q_row)
+        actions_report.append(
+            {
+                "search_id": qid,
+                "method": "co_citation",
+                "source": co_source,
+                "seeds": n_seeds,
+                "qualifying": n_qualifying,
+                "added": len(added_ids),
+                "error": co_err,
+            }
+        )
+
+    if args.query or args.snowball_from or args.co_citation:
+        write_csv_rows(sc_path, CSV_SCHEMAS["screening.csv"], screening, project_dir=project)
+        write_csv_rows(sl_path, CSV_SCHEMAS["search_log.csv"], search_log, project_dir=project)
         if meta_path.exists():
             metadata["candidate_count"] = len(screening)
             metadata["keep_count"] = sum(1 for r in screening if cell(r, "final_decision") == "keep")
             metadata["exclude_count"] = sum(1 for r in screening if cell(r, "final_decision") == "exclude")
-            meta_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            atomic_write_json(meta_path, metadata, project_dir=project, caller="lit_search.py")
 
     upgrade_summary: dict[str, object] | None = None
     if args.upgrade_preprints:
@@ -1704,7 +1989,11 @@ def main(argv: list[str] | None = None) -> int:
             project, headers=headers, mailto=args.mailto, timeout=args.timeout
         )
 
-    if not args.dry_run:
+    sentinel_summary: dict[str, object] | None = None
+    if args.sentinel_dois:
+        sentinel_summary = check_sentinel_dois(args.sentinel_dois, screening)
+
+    if not args.dry_run and any((args.query, args.snowball_from, args.co_citation, args.upgrade_preprints, args.enrich_bibliometrics)):
         record_verification_tool(meta_path, "lit_search.py")
     output = {
         "project_dir": str(project),
@@ -1713,8 +2002,11 @@ def main(argv: list[str] | None = None) -> int:
         "searches": actions_report,
         "preprint_upgrades": upgrade_summary,
         "bibliometrics": bib_summary,
+        "sentinel_check": sentinel_summary,
     }
     print(json.dumps(output, ensure_ascii=False, indent=2))
+    if args.fail_on_missing_sentinels and sentinel_summary and int(sentinel_summary["missing"]) > 0:
+        return 1
     return 0
 
 

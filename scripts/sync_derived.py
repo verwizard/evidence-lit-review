@@ -12,46 +12,73 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 try:
+    from atomic_io import (
+        atomic_write_csv,
+        atomic_write_json,
+        atomic_write_text,
+        read_csv_rows,
+        read_text_with_fallback,
+    )
     from schema import (
         ARXIV_ID_RE,
         CSV_SCHEMAS,
         extract_arxiv_and_openreview,
+        extract_cstr_id,
+        fold_doi,
         match_ccf_conference_tier,
         record_verification_tool,
+        write_project_datapackage,
     )
 except ImportError:  # pragma: no cover - supports python -m scripts.sync_derived
+    from .atomic_io import (
+        atomic_write_csv,
+        atomic_write_json,
+        atomic_write_text,
+        read_csv_rows,
+        read_text_with_fallback,
+    )
     from .schema import (
         ARXIV_ID_RE,
         CSV_SCHEMAS,
         extract_arxiv_and_openreview,
+        extract_cstr_id,
+        fold_doi,
         match_ccf_conference_tier,
         record_verification_tool,
+        write_project_datapackage,
     )
 
 REF_HEADING_RE = re.compile(r"^(##\s+(?:参考文献|References)\s*)$", re.MULTILINE)
 NEXT_H2_RE = re.compile(r"^##\s+\S", re.MULTILINE)
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 BIB_ENTRY_START_RE = re.compile(r"@([A-Za-z]+)\s*([\{\(])")
+INSTITUTION_ACRONYMS = {
+    "WHO", "UNESCO", "IEEE", "ACM", "NASA", "NIST", "ISO", "IEC", "ITU", "W3C", "DARPA", "NIH", "CDC", "FAO", "OECD",
+}
+ORG_NAME_RE = re.compile(
+    r"\b(?:committee|institute|organization|organisation|association|consortium|foundation|group|team|lab|university|collaboration)\b"
+    r"|委员会|研究所|学会|协会|实验室|大学|团队|组织",
+    re.IGNORECASE,
+)
 
 
 def cell(row: dict, column: str) -> str:
     return (row.get(column) or "").strip()
 
 
-def read_csv_rows(path: Path) -> list[dict[str, str]]:
-    if not path.exists():
-        return []
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
-
-
-def write_csv_rows(path: Path, fieldnames: list[str], rows: list[dict[str, object]]) -> None:
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({field: row.get(field, "") for field in fieldnames})
+def write_csv_rows(
+    path: Path,
+    fieldnames: list[str],
+    rows: list[dict[str, object]],
+    *,
+    project_dir: Path | None = None,
+) -> None:
+    atomic_write_csv(path, fieldnames, rows, project_dir=project_dir, caller="sync_derived.py")
 
 
 def parse_ref_num(ref_no: str) -> int | None:
@@ -297,13 +324,176 @@ def build_coverage_audit(
     return audit_rows
 
 
-def format_reference_entry(row: dict[str, str]) -> str:
+def _format_gbt_author(author: str, *, profile: str) -> str:
+    raw = re.sub(r"\s+", " ", (author or "").strip())
+    if not raw:
+        return ""
+    if CJK_RE.search(raw):
+        return raw
+    if raw.upper() in INSTITUTION_ACRONYMS or ORG_NAME_RE.search(raw):
+        return raw
+    if "," in raw:
+        surname, given = [p.strip() for p in raw.split(",", 1)]
+    else:
+        parts = raw.split()
+        if len(parts) == 1:
+            surname, given = parts[0], ""
+        else:
+            surname, given = parts[-1], " ".join(parts[:-1])
+    if profile == "2015":
+        surname_fmt = surname.upper()
+    else:
+        # GB/T 7714-2025: foreign surnames revert to Title Case (preserving mixed case like McDonald)
+        if surname.isupper() or surname.islower():
+            surname_fmt = "-".join(seg[:1].upper() + seg[1:].lower() for seg in surname.split("-") if seg)
+        else:
+            surname_fmt = surname
+    initials: list[str] = []
+    for tok in re.split(r"[\s.\-]+", given):
+        cleaned = re.sub(r"[^A-Za-z]", "", tok)
+        if cleaned:
+            initials.append(cleaned[0].upper())
+    return f"{surname_fmt} {' '.join(initials)}".strip() if initials else surname_fmt
+
+
+def _format_gbt_authors_list(authors_raw: str, *, profile: str) -> str:
+    authors = _split_authors(authors_raw)
+    if not authors:
+        return "Unknown"
+    has_cjk = any(CJK_RE.search(a) for a in authors)
+    shown = [_format_gbt_author(a, profile=profile) for a in authors[:3]]
+    joined = ", ".join(a for a in shown if a)
+    if len(authors) > 3:
+        joined += ", 等" if has_cjk else ", et al"
+    return joined
+
+
+def _infer_gbt_type_and_online(
+    doc_type: str,
+    venue_type: str,
+    venue: str,
+    doi: str,
+    arxiv_id: str,
+    openreview_id: str,
+    url: str,
+    cstr_id: str,
+    *,
+    profile: str,
+) -> tuple[str, bool]:
+    combined = f"{doc_type} {venue_type} {venue}".lower()
+    if "dataset" in combined or "数据集" in combined:
+        base_code = "DS" if profile == "2025" else "EB"
+    elif "preprint" in combined or arxiv_id or "arxiv" in combined or "chinaxiv" in combined:
+        base_code = "PP" if profile == "2025" else "EB"
+    elif "thesis" in combined or "dissertation" in combined or "学位论文" in combined or "博士" in combined or "硕士" in combined:
+        base_code = "D"
+    elif "conference" in combined or "workshop" in combined or "proceeding" in combined or "会议" in combined:
+        base_code = "C"
+    elif "book" in combined or "chapter" in combined or "monograph" in combined or "专著" in combined:
+        base_code = "M"
+    elif "journal" in combined or "article" in combined or "期刊" in combined or venue:
+        base_code = "J"
+    else:
+        base_code = "EB"
+
+    is_online = bool(url or arxiv_id or openreview_id or cstr_id or base_code in {"PP", "DS", "EB"})
+    type_tag = f"{base_code}/OL" if is_online else base_code
+    return type_tag, is_online
+
+
+def format_gbt7714_entry(
+    row: dict[str, str],
+    *,
+    screening_row: dict[str, str] | None = None,
+    bib_row: dict[str, str] | None = None,
+    profile: str = "2025",
+) -> str:
+    sc = screening_row or {}
+    bm = bib_row or {}
+    ref_no = cell(row, "ref_no")
+    authors_fmt = _format_gbt_authors_list(cell(row, "authors"), profile=profile)
+    year = cell(row, "year") or "n.d."
+    title = cell(row, "title") or "Untitled"
+    venue = cell(row, "venue")
+    raw_doi = cell(row, "doi")
+    cstr_id = extract_cstr_id(raw_doi, cell(row, "source_url"))
+    doi = "" if raw_doi.lower().startswith("cstr:") else _normalize_doi(raw_doi)
+    arxiv_id = cell(row, "arxiv_id")
+    openreview_id = cell(row, "openreview_id")
+    url = cell(row, "source_url")
+    retrieval_date = cell(sc, "retrieval_date")
+    strength = cell(row, "evidence_strength")
+
+    type_tag, is_online = _infer_gbt_type_and_online(
+        cell(sc, "document_type"),
+        cell(bm, "venue_type"),
+        venue,
+        doi,
+        arxiv_id,
+        openreview_id,
+        url,
+        cstr_id,
+        profile=profile,
+    )
+
+    if is_online and not url:
+        if arxiv_id:
+            url = f"https://arxiv.org/abs/{arxiv_id}"
+        elif openreview_id:
+            url = f"https://openreview.net/forum?id={openreview_id}"
+        elif cstr_id:
+            url = f"https://www.cstr.cn/{cstr_id}"
+        elif doi:
+            url = f"https://doi.org/{doi}"
+
+    venue_label = venue
+    if not venue_label and arxiv_id:
+        venue_label = f"arXiv:{arxiv_id}"
+    pub_segment = f"{venue_label}, {year}" if venue_label else year
+    # GB/T 7714-2025: citation date [YYYY-MM-DD] is mandatory for /OL online resources and prohibited on print sources
+    if is_online and retrieval_date:
+        pub_segment += f"[{retrieval_date}]"
+
+    tail_parts: list[str] = []
+    if is_online and url:
+        doi_norm_url = f"https://doi.org/{doi}".lower() if doi else ""
+        if not (doi_norm_url and url.rstrip("/").lower() == doi_norm_url.rstrip("/")):
+            tail_parts.append(url)
+    if doi:
+        tail_parts.append(f"DOI:{doi}")
+    elif arxiv_id and "arxiv" not in (venue_label or "").lower():
+        tail_parts.append(f"arXiv:{arxiv_id}")
+    if cstr_id:
+        tail_parts.append(f"CSTR:{cstr_id}")
+
+    entry = f"{ref_no} {authors_fmt}. {title}[{type_tag}]. {pub_segment}."
+    if tail_parts:
+        entry += " " + ". ".join(tail_parts) + "."
+    if strength == "partial":
+        entry += " [partial evidence]"
+    return entry
+
+
+def format_reference_entry(
+    row: dict[str, str],
+    *,
+    bib_style: str = "apa",
+    screening_row: dict[str, str] | None = None,
+    bib_row: dict[str, str] | None = None,
+) -> str:
+    if bib_style == "gbt7714-2025":
+        return format_gbt7714_entry(row, screening_row=screening_row, bib_row=bib_row, profile="2025")
+    if bib_style == "gbt7714-2015":
+        return format_gbt7714_entry(row, screening_row=screening_row, bib_row=bib_row, profile="2015")
+
     ref_no = cell(row, "ref_no")
     authors = cell(row, "authors") or "Unknown authors"
     year = cell(row, "year") or "n.d."
     title = cell(row, "title") or "Untitled"
     venue = cell(row, "venue")
-    doi = cell(row, "doi")
+    raw_doi = cell(row, "doi")
+    cstr_id = extract_cstr_id(raw_doi, cell(row, "source_url"))
+    doi = "" if raw_doi.lower().startswith("cstr:") else raw_doi
     arxiv_id = cell(row, "arxiv_id")
     openreview_id = cell(row, "openreview_id")
     url = cell(row, "source_url")
@@ -315,6 +505,8 @@ def format_reference_entry(row: dict[str, str]) -> str:
     if doi:
         clean_doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi)
         parts.append(f"DOI: https://doi.org/{clean_doi}")
+    elif cstr_id:
+        parts.append(f"CSTR: {cstr_id}")
     elif arxiv_id:
         parts.append(f"arXiv:{arxiv_id} ({url or f'https://arxiv.org/abs/{arxiv_id}'})")
     elif url:
@@ -326,11 +518,36 @@ def format_reference_entry(row: dict[str, str]) -> str:
     return " ".join(parts)
 
 
-def sync_draft_references(draft_text: str, reference_map: list[dict[str, str]]) -> str:
+def resolve_bib_style(bib_style: str, draft_text: str) -> str:
+    if bib_style in {"gbt7714-2025", "gbt7714-2015", "apa"}:
+        return bib_style
+    return "gbt7714-2025" if CJK_RE.search(draft_text or "") else "apa"
+
+
+def sync_draft_references(
+    draft_text: str,
+    reference_map: list[dict[str, str]],
+    *,
+    screening: list[dict[str, str]] | None = None,
+    bibliometrics: list[dict[str, str]] | None = None,
+    bib_style: str = "auto",
+) -> str:
     if not reference_map:
         return draft_text
 
-    entries_block = "\n".join(format_reference_entry(row) for row in reference_map)
+    resolved_style = resolve_bib_style(bib_style, draft_text)
+    sc_by_id = {cell(r, "record_id"): r for r in (screening or []) if cell(r, "record_id")}
+    bm_by_id = {cell(r, "record_id"): r for r in (bibliometrics or []) if cell(r, "record_id")}
+
+    entries_block = "\n".join(
+        format_reference_entry(
+            row,
+            bib_style=resolved_style,
+            screening_row=sc_by_id.get(cell(row, "record_id")),
+            bib_row=bm_by_id.get(cell(row, "record_id")),
+        )
+        for row in reference_map
+    )
     match = REF_HEADING_RE.search(draft_text)
     if match:
         heading = match.group(1).strip()
@@ -392,11 +609,16 @@ def _make_cite_key(row: dict[str, str], used_keys: set[str]) -> str:
 def _infer_entry_types(doc_type: str, venue_type: str) -> tuple[str, str, str]:
     """Return (bibtex_type, bibtex_venue_field, csl_type)."""
     combined = f"{doc_type} {venue_type}".lower()
+    if "thesis" in combined or "dissertation" in combined or "学位论文" in combined or "博士" in combined or "硕士" in combined:
+        btype = "phdthesis" if ("phd" in combined or "doctoral" in combined or "博士" in combined) else "mastersthesis"
+        return btype, "school", "thesis"
+    if "dataset" in combined or "数据集" in combined:
+        return "misc", "howpublished", "dataset"
     if "conference" in combined or "workshop" in combined or "proceeding" in combined:
         return "inproceedings", "booktitle", "paper-conference"
     if "book" in combined or "chapter" in combined:
         return "incollection", "booktitle", "chapter"
-    if "preprint" in combined or "arxiv" in combined or "thesis" in combined:
+    if "preprint" in combined or "arxiv" in combined or "chinaxiv" in combined:
         return "misc", "howpublished", "article"
     return "article", "journal", "article-journal"
 
@@ -590,11 +812,11 @@ def import_bibtex_seeds(
     search_mode: str = "targeted",
 ) -> tuple[int, list[str]]:
     """Append deduplicated BibTeX seed entries into screening and search_log lists."""
-    entries = parse_bibtex_entries(bib_path.read_text(encoding="utf-8-sig"))
+    entries = parse_bibtex_entries(read_text_with_fallback(bib_path))
     existing_dois = {
-        _normalize_doi(cell(r, "doi")).lower()
+        fold_doi(cell(r, "doi"))
         for r in screening
-        if cell(r, "doi") and not _normalize_doi(cell(r, "doi")).lower().startswith("10.48550/arxiv.")
+        if cell(r, "doi") and not fold_doi(cell(r, "doi")).startswith("10.48550/arxiv.")
     }
     existing_arxiv = {_base_arxiv(cell(r, "arxiv_id")) for r in screening if cell(r, "arxiv_id")}
     existing_openreview = {cell(r, "openreview_id") for r in screening if cell(r, "openreview_id")}
@@ -773,6 +995,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Import deduplicated seed records from a BibTeX (.bib) file into screening.csv and search_log.csv",
     )
+    parser.add_argument(
+        "--bib-style",
+        default="auto",
+        choices=["auto", "gbt7714-2025", "gbt7714-2015", "apa"],
+        help="Rendered draft bibliography format (default: auto -> gbt7714-2025 for Chinese drafts, apa for English)",
+    )
     args = parser.parse_args(argv)
 
     project = Path(args.project_dir).expanduser().resolve()
@@ -805,22 +1033,19 @@ def main(argv: list[str] | None = None) -> int:
             search_mode=str(metadata.get("search_mode") or "targeted"),
         )
         if imported_bib_count > 0:
-            write_csv_rows(screening_path, CSV_SCHEMAS["screening.csv"], screening)
-            write_csv_rows(search_log_path, CSV_SCHEMAS["search_log.csv"], search_log)
+            write_csv_rows(screening_path, CSV_SCHEMAS["screening.csv"], screening, project_dir=project)
+            write_csv_rows(search_log_path, CSV_SCHEMAS["search_log.csv"], search_log, project_dir=project)
 
     if args.assign_missing_refs and assign_missing_ref_nos(evidence):
-        write_csv_rows(evidence_path, CSV_SCHEMAS["evidence_table.csv"], evidence)
+        write_csv_rows(evidence_path, CSV_SCHEMAS["evidence_table.csv"], evidence, project_dir=project)
 
     metadata = update_metadata_counts(metadata, screening, evidence)
     if metadata_path.exists():
-        metadata_path.write_text(
-            json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        atomic_write_json(metadata_path, metadata, project_dir=project, caller="sync_derived.py")
         record_verification_tool(metadata_path, "sync_derived.py")
 
     reference_map = build_reference_map(screening, evidence)
-    write_csv_rows(project / "reference_map.csv", CSV_SCHEMAS["reference_map.csv"], reference_map)
+    write_csv_rows(project / "reference_map.csv", CSV_SCHEMAS["reference_map.csv"], reference_map, project_dir=project)
 
     bib_path = project / "bibliometrics.csv"
     bib_rows: list[dict[str, str]] = []
@@ -828,26 +1053,32 @@ def main(argv: list[str] | None = None) -> int:
         existing_bib = read_csv_rows(bib_path)
         bib_rows = sync_bibliometrics_rows(screening, reference_map, existing_bib)
         if bib_rows != existing_bib:
-            write_csv_rows(bib_path, CSV_SCHEMAS["bibliometrics.csv"], bib_rows)
+            write_csv_rows(bib_path, CSV_SCHEMAS["bibliometrics.csv"], bib_rows, project_dir=project)
 
     coverage_audit = build_coverage_audit(screening, evidence, metadata)
-    write_csv_rows(project / "coverage_audit.csv", CSV_SCHEMAS["coverage_audit.csv"], coverage_audit)
+    write_csv_rows(project / "coverage_audit.csv", CSV_SCHEMAS["coverage_audit.csv"], coverage_audit, project_dir=project)
+    write_project_datapackage(project, caller="sync_derived.py")
 
     bib_exported = False
     if not args.no_bib_export and reference_map:
         bib_text, csl_items = build_bibtex_and_csl(reference_map, screening, bib_rows)
-        (project / "references.bib").write_text(bib_text, encoding="utf-8")
-        (project / "references.csl.json").write_text(
-            json.dumps(csl_items, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        atomic_write_text(project / "references.bib", bib_text, encoding="utf-8", project_dir=project, caller="sync_derived.py")
+        atomic_write_json(project / "references.csl.json", csl_items, project_dir=project, caller="sync_derived.py")
         bib_exported = True
 
+    resolved_bib_style = args.bib_style
     if not args.no_draft_refs and draft_path.exists() and reference_map:
         draft_text = draft_path.read_text(encoding="utf-8")
-        synced_draft = sync_draft_references(draft_text, reference_map)
+        resolved_bib_style = resolve_bib_style(args.bib_style, draft_text)
+        synced_draft = sync_draft_references(
+            draft_text,
+            reference_map,
+            screening=screening,
+            bibliometrics=bib_rows,
+            bib_style=resolved_bib_style,
+        )
         if synced_draft != draft_text:
-            draft_path.write_text(synced_draft, encoding="utf-8")
+            atomic_write_text(draft_path, synced_draft, encoding="utf-8", project_dir=project, caller="sync_derived.py")
 
     summary = {
         "project_dir": str(project),
@@ -859,6 +1090,8 @@ def main(argv: list[str] | None = None) -> int:
             "keep_count": metadata["keep_count"],
             "imported_bib_records": imported_bib_count,
             "bib_and_csl_exported": bib_exported,
+            "bib_style": resolved_bib_style,
+            "datapackage_written": (project / "datapackage.json").is_file(),
             "draft_references_updated": bool(not args.no_draft_refs and draft_path.exists() and reference_map),
         },
     }

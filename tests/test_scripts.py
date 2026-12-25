@@ -17,9 +17,13 @@ if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
 from scripts import (
+    atomic_io,
     fetch_open_fulltext,
     lit_search,
     plan_extract_batches,
+    review_lint,
+    review_status,
+    sync_derived,
     upsert_records,
     verify_citations,
     verify_numeric_grounding,
@@ -911,7 +915,7 @@ class SyncAndEdgeCaseTests(unittest.TestCase):
 
             self.assertEqual(snapshots[0], snapshots[1])
             self.assertEqual(snapshots[1], snapshots[2])
-            self.assertIn("[1] Fixture author (2026). Fixture study.", snapshots[2])
+            self.assertIn("[1] Author F. Fixture study[J]. Fixture venue, 2026.", snapshots[2])
             self.assertIn("## 附录\n\n附录内容必须完整保留。", snapshots[2])
 
     def test_bibliometrics_conference_jif_error_and_status_warnings(self) -> None:
@@ -3771,6 +3775,666 @@ class PlanExtractBatchesTests(unittest.TestCase):
                 rc = plan_extract_batches.main([str(proj), "--merge"])
             self.assertEqual(rc, 1)
             self.assertEqual(json.loads(buf.getvalue())["status"], "error")
+
+
+class AtomicIOTests(unittest.TestCase):
+    def test_csv_keeps_utf8_bom_while_json_and_md_are_bom_free_and_journaled(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "atomic-bom"
+            proj.mkdir(parents=True, exist_ok=True)
+            csv_path = proj / "sample.csv"
+            json_path = proj / "sample.json"
+            md_path = proj / "sample.md"
+
+            csv_sha = atomic_io.atomic_write_csv(
+                csv_path,
+                ["record_id", "title"],
+                [{"record_id": "R01", "title": "中文综述标题"}],
+                project_dir=proj,
+                caller="unit_test",
+            )
+            json_sha = atomic_io.atomic_write_json(
+                json_path, {"topic": "中文"}, project_dir=proj, caller="unit_test"
+            )
+            md_sha = atomic_io.atomic_write_text(
+                md_path, "# 中文标题\n", project_dir=proj, caller="unit_test"
+            )
+
+            self.assertTrue(csv_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+            self.assertFalse(json_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+            self.assertFalse(md_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+            self.assertEqual(atomic_io.sha256_file(csv_path), csv_sha)
+            self.assertEqual(atomic_io.sha256_file(json_path), json_sha)
+            self.assertEqual(atomic_io.sha256_file(md_path), md_sha)
+
+            journal_lines = (proj / ".evidence_state" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(journal_lines), 3)
+            entries = [json.loads(line) for line in journal_lines]
+            self.assertEqual([e["file"] for e in entries], ["sample.csv", "sample.json", "sample.md"])
+            self.assertEqual(entries[0]["sha256"], csv_sha)
+
+    def test_transient_permission_error_retries_and_persistent_lock_cleans_tmp(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "atomic-retry"
+            proj.mkdir(parents=True, exist_ok=True)
+            target = proj / "locked.json"
+
+            real_replace = atomic_io.os.replace
+            calls = {"n": 0}
+
+            def flaky_replace(src: object, dst: object) -> None:
+                calls["n"] += 1
+                if calls["n"] < 3:
+                    raise PermissionError(13, "File locked by Excel")
+                real_replace(src, dst)
+
+            with mock.patch.object(atomic_io.os, "replace", side_effect=flaky_replace):
+                digest = atomic_io.atomic_write_bytes(
+                    target, b'{"ok": true}\n', max_replace_retries=5, retry_base_sec=0.001
+                )
+            self.assertEqual(calls["n"], 3)
+            self.assertEqual(atomic_io.sha256_file(target), digest)
+            self.assertEqual(list(proj.glob("*.tmp")), [])
+
+            with mock.patch.object(atomic_io.os, "replace", side_effect=PermissionError(13, "Always locked")):
+                with self.assertRaises(PermissionError) as ctx:
+                    atomic_io.atomic_write_bytes(
+                        target, b'{"fail": true}\n', max_replace_retries=2, retry_base_sec=0.001
+                    )
+            self.assertIn("Close Excel/WPS", str(ctx.exception))
+            self.assertEqual(list(proj.glob("*.tmp")), [])
+
+    def test_gb18030_cnki_bibtex_import_succeeds(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "cnki-gb18030"
+            create_fixture(proj, include_evidence=False, include_reference_map=False)
+            write_csv(proj, "screening.csv", [])
+
+            bib_text = (
+                "@article{Zhang2025Graph,\n"
+                "  title = {面向多跳推理的知识图谱增强检索方法研究},\n"
+                "  author = {张三 and 李四},\n"
+                "  journal = {计算机学报},\n"
+                "  year = {2025},\n"
+                "  doi = {10.11897/SP.J.1016.2025.00123}\n"
+                "}\n"
+            )
+            gb_bib = proj / "cnki_export.bib"
+            gb_bib.write_bytes(bib_text.encode("gb18030"))
+
+            decoded = atomic_io.read_text_with_fallback(gb_bib)
+            self.assertIn("面向多跳推理的知识图谱增强检索方法研究", decoded)
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = sync_derived.main([str(proj), "--import-bib", str(gb_bib)])
+            self.assertEqual(rc, 0, buf.getvalue())
+            rows = atomic_io.read_csv_rows(proj / "screening.csv")
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["title"], "面向多跳推理的知识图谱增强检索方法研究")
+            self.assertEqual(rows[0]["venue"], "计算机学报")
+
+
+class ChineseCitationAndCNKITests(unittest.TestCase):
+    def test_cjk_normalization_and_surname_extraction(self) -> None:
+        title = "面向多跳推理的图增强检索生成（GraphRAG）研究进展"
+        self.assertEqual(verify_citations.title_similarity(title, title), 1.0)
+        self.assertIn("面向多跳推理", verify_citations.normalize_text(title))
+        self.assertEqual(verify_citations.first_author_surname("张三; 李四"), "张三")
+        self.assertEqual(verify_citations.first_author_surname("王小明、赵大伟"), "王小明")
+        self.assertEqual(verify_citations.first_author_surname("Albert Einstein; Niels Bohr"), "einstein")
+
+    def test_cnki_doi_falls_back_to_doi_org_html_meta_and_handle_only_warns_in_lint(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "cnki-fallback"
+            create_fixture(
+                proj,
+                draft=(
+                    "# 综述\n\n测试正文 [1] 与 [2]。\n\n"
+                    "## AI Assistance Disclosure\n"
+                    "Assisted under Cochrane RAISE 2026 and PRISMA-AI; human verification completed.\n"
+                ),
+            )
+            sc1 = empty_row("screening.csv")
+            sc1.update(
+                {
+                    "record_id": "R01",
+                    "study_id": "S01",
+                    "title": "基于知识图谱的多跳问答检索方法",
+                    "authors": "张三; 李四",
+                    "year": "2025",
+                    "venue": "计算机学报",
+                    "document_type": "journal paper",
+                    "doi": "10.11897/SP.J.1016.2025.00101",
+                    "candidate_source": "CNKI",
+                    "retrieval_date": "2026-01-01",
+                    "version_relation": "independent",
+                    "pass_a_decision": "keep",
+                    "pass_b_decision": "keep",
+                    "full_text_status": "full_text",
+                    "final_decision": "keep",
+                }
+            )
+            sc2 = empty_row("screening.csv")
+            sc2.update(
+                {
+                    "record_id": "R02",
+                    "study_id": "S02",
+                    "title": "复杂约束下的中文文献验证机制",
+                    "authors": "王五; 赵六",
+                    "year": "2025",
+                    "venue": "软件学报",
+                    "document_type": "journal paper",
+                    "doi": "10.13328/j.cnki.jos.007123",
+                    "candidate_source": "CNKI",
+                    "retrieval_date": "2026-01-01",
+                    "version_relation": "independent",
+                    "pass_a_decision": "keep",
+                    "pass_b_decision": "keep",
+                    "full_text_status": "full_text",
+                    "final_decision": "keep",
+                }
+            )
+            write_csv(proj, "screening.csv", [sc1, sc2])
+
+            ev1 = empty_row("evidence_table.csv")
+            ev1.update(
+                {
+                    "record_id": "R01",
+                    "ref_no": "[1]",
+                    "cite_key": "Zhang2025",
+                    "technical_route": "graph-rag",
+                    "evidence_strength": "strong",
+                    "evidence_checked": "Checked local Chinese PDF.",
+                    "evidence_locator": "第 3 节, 表 1",
+                    "methodological_quality": "high",
+                }
+            )
+            ev2 = empty_row("evidence_table.csv")
+            ev2.update(
+                {
+                    "record_id": "R02",
+                    "ref_no": "[2]",
+                    "cite_key": "Wang2025",
+                    "technical_route": "graph-rag",
+                    "evidence_strength": "strong",
+                    "evidence_checked": "Checked local Chinese PDF.",
+                    "evidence_locator": "第 4 节, 表 2",
+                    "methodological_quality": "moderate",
+                }
+            )
+            write_csv(proj, "evidence_table.csv", [ev1, ev2])
+
+            def fake_http(url: str, *, headers: dict, timeout: float = 15.0, **kwargs: object):
+                if "api.openalex.org" in url:
+                    return 200, json.dumps({"results": []}), None
+                if "api.crossref.org" in url:
+                    return 404, "", "not_found"
+                if "doi.org/api/handles/10.13328" in url:
+                    return 200, json.dumps({"responseCode": 1, "values": [{"type": "URL", "data": {"value": "https://kns.cnki.net/kcms/detail/1"}}]}), None
+                if "doi.org/10.11897" in url:
+                    if "csl+json" in (headers.get("Accept") or ""):
+                        return 406, "", "HTTP 406"
+                    html_doc = (
+                        '<html><head>'
+                        '<meta name="citation_title" content="基于知识图谱的多跳问答检索方法">'
+                        '<meta name="citation_author" content="张三">'
+                        '<meta name="citation_publication_date" content="2025-05-01">'
+                        '</head><body></body></html>'
+                    )
+                    return 200, html_doc, None
+                if "doi.org/10.13328" in url:
+                    return 403, "<html><title>Access Denied</title></html>", "HTTP 403"
+                return 404, "", "not_found"
+
+            with mock.patch.object(verify_citations, "http_get_text", side_effect=fake_http):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = verify_citations.main([str(proj)])
+            self.assertEqual(rc, 0, buf.getvalue())
+            report = json.loads((proj / "citation_verification_report.json").read_text(encoding="utf-8"))
+            by_id = {r["record_id"]: r for r in report["records"]}
+            self.assertEqual(by_id["R01"]["status"], "verified")
+            self.assertEqual(by_id["R01"]["source"], "doi.org Landing")
+            self.assertEqual(by_id["R02"]["status"], "handle_resolved_title_unverified")
+
+            # Verify review_lint surfaces handle_resolved_title_unverified as warning (not hard error)
+            with redirect_stdout(io.StringIO()):
+                sync_derived.main([str(proj)])
+            lint_out = proj / "lint_check.json"
+            with redirect_stdout(io.StringIO()):
+                review_lint.main([str(proj), "--output", str(lint_out)])
+            lint_rep = json.loads(lint_out.read_text(encoding="utf-8"))
+            lint_warnings = [i["message"] for i in lint_rep["issues"] if i["severity"] == "warning"]
+            lint_errors = [i["message"] for i in lint_rep["issues"] if i["severity"] == "error"]
+            self.assertTrue(
+                any("handle-resolved" in w and "R02" in w for w in lint_warnings),
+                lint_warnings,
+            )
+            self.assertFalse(
+                any("handle-resolved" in e for e in lint_errors),
+                lint_errors,
+            )
+
+    def test_cstr_zero_column_extraction_and_verification(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "cstr-check"
+            create_fixture(proj)
+            sc = empty_row("screening.csv")
+            sc.update(
+                {
+                    "record_id": "R01",
+                    "study_id": "S01",
+                    "title": "中国科学数据开放基准集",
+                    "authors": "陈七",
+                    "year": "2025",
+                    "venue": "中国科学数据",
+                    "document_type": "dataset",
+                    "doi": "CSTR:31253.11.sciencedb.00001",
+                    "source_url": "https://www.cstr.cn/31253.11.sciencedb.00001",
+                    "candidate_source": "CSTR",
+                    "retrieval_date": "2026-01-01",
+                    "version_relation": "independent",
+                    "pass_a_decision": "keep",
+                    "pass_b_decision": "keep",
+                    "full_text_status": "full_text",
+                    "final_decision": "keep",
+                }
+            )
+            write_csv(proj, "screening.csv", [sc])
+
+            def fake_http(url: str, *, headers: dict, timeout: float = 15.0, **kwargs: object):
+                if "cstr.cn" in url:
+                    html_doc = (
+                        '<html><head>'
+                        '<meta name="citation_title" content="中国科学数据开放基准集">'
+                        '<meta name="citation_author" content="陈七">'
+                        '<meta name="citation_date" content="2025-06-01">'
+                        '</head><body></body></html>'
+                    )
+                    return 200, html_doc, None
+                return 404, "", "not_found"
+
+            with mock.patch.object(verify_citations, "http_get_text", side_effect=fake_http):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = verify_citations.main([str(proj)])
+            self.assertEqual(rc, 0, buf.getvalue())
+            report = json.loads((proj / "citation_verification_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["records"][0]["status"], "verified")
+            self.assertEqual(report["records"][0]["source"], "CSTR")
+
+
+class GBT7714AndLocalChinesePDFTests(unittest.TestCase):
+    def test_gbt7714_2025_vs_2015_formatting_rules(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "gbt-styles"
+            create_fixture(
+                proj,
+                draft="# 中文综述草稿\n\n如 [1]、[2] 与 [3] 所示。\n",
+            )
+            rows_sc = [
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": "R01",
+                    "study_id": "S01",
+                    "title": "Relativity and Graph Reasoning",
+                    "authors": "Albert Einstein; Niels Bohr",
+                    "year": "2025",
+                    "venue": "arXiv",
+                    "document_type": "preprint",
+                    "arxiv_id": "2501.00001",
+                    "source_url": "https://arxiv.org/abs/2501.00001",
+                    "candidate_source": "arXiv",
+                    "retrieval_date": "2026-07-05",
+                    "version_relation": "independent",
+                    "pass_a_decision": "keep",
+                    "pass_b_decision": "keep",
+                    "full_text_status": "full_text",
+                    "final_decision": "keep",
+                },
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": "R02",
+                    "study_id": "S02",
+                    "title": "多跳检索结构化方法",
+                    "authors": "张三; 李四",
+                    "year": "2025",
+                    "venue": "清华大学",
+                    "document_type": "thesis",
+                    "candidate_source": "CNKI",
+                    "retrieval_date": "2026-07-05",
+                    "version_relation": "independent",
+                    "pass_a_decision": "keep",
+                    "pass_b_decision": "keep",
+                    "full_text_status": "full_text",
+                    "final_decision": "keep",
+                },
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": "R03",
+                    "study_id": "S03",
+                    "title": "科学证据公开基准数据集",
+                    "authors": "王五",
+                    "year": "2025",
+                    "venue": "中国科学数据",
+                    "document_type": "dataset",
+                    "doi": "CSTR:31253.11.sciencedb.00099",
+                    "source_url": "https://www.cstr.cn/31253.11.sciencedb.00099",
+                    "candidate_source": "CSTR",
+                    "retrieval_date": "2026-07-05",
+                    "version_relation": "independent",
+                    "pass_a_decision": "keep",
+                    "pass_b_decision": "keep",
+                    "full_text_status": "full_text",
+                    "final_decision": "keep",
+                },
+            ]
+            write_csv(proj, "screening.csv", rows_sc)
+            rows_ev = [
+                {
+                    **empty_row("evidence_table.csv"),
+                    "record_id": f"R0{i}",
+                    "ref_no": f"[{i}]",
+                    "cite_key": f"Key2025_{i}",
+                    "technical_route": "route-a",
+                    "evidence_strength": "strong",
+                    "evidence_checked": "Checked.",
+                    "evidence_locator": "Sec. 3",
+                    "methodological_quality": "high",
+                }
+                for i in (1, 2, 3)
+            ]
+            write_csv(proj, "evidence_table.csv", rows_ev)
+
+            # 2025 mode (and auto for Chinese draft)
+            with redirect_stdout(io.StringIO()):
+                rc_2025 = sync_derived.main([str(proj), "--bib-style", "auto"])
+            self.assertEqual(rc_2025, 0)
+            draft_2025 = (proj / "review_draft.md").read_text(encoding="utf-8")
+            self.assertIn("Einstein A, Bohr N.", draft_2025)
+            self.assertNotIn("EINSTEIN A", draft_2025)
+            self.assertIn("[PP/OL]", draft_2025)
+            self.assertIn("[2026-07-05]", draft_2025)
+            self.assertIn("张三, 李四. 多跳检索结构化方法[D]. 清华大学, 2025.", draft_2025)
+            # Print thesis line must NOT contain online access date
+            thesis_line = [ln for ln in draft_2025.splitlines() if "[2]" in ln][0]
+            self.assertNotIn("[2026-07-05]", thesis_line)
+            self.assertIn("[DS/OL]", draft_2025)
+            self.assertIn("CSTR:31253.11.sciencedb.00099", draft_2025)
+
+            # 2015 legacy mode uses ALL-CAPS Western surnames
+            with redirect_stdout(io.StringIO()):
+                rc_2015 = sync_derived.main([str(proj), "--bib-style", "gbt7714-2015"])
+            self.assertEqual(rc_2015, 0)
+            draft_2015 = (proj / "review_draft.md").read_text(encoding="utf-8")
+            self.assertIn("EINSTEIN A, BOHR N.", draft_2015)
+
+    def test_chinese_pdf_headings_and_missing_fulltext_manifest(self) -> None:
+        self.assertIsNotNone(fetch_open_fulltext.PDF_HEADING_RE.match("1 引言"))
+        self.assertIsNotNone(fetch_open_fulltext.PDF_HEADING_RE.match("3.2 消融实验与误差分析"))
+        self.assertIsNotNone(fetch_open_fulltext.PDF_HEADING_RE.match("一、相关工作"))
+        self.assertIsNotNone(fetch_open_fulltext.PDF_HEADING_RE.match("第一章 绪论"))
+        self.assertEqual(fetch_open_fulltext.classify_section_role("1 引言与研究背景"), "low_value")
+        self.assertEqual(fetch_open_fulltext.classify_section_role("3 研究方法与消融实验"), "high_value")
+        self.assertEqual(fetch_open_fulltext.TABLE_MENTION_RE.findall("详见表 1 和表 2.1 结果"), ["1", "2.1"])
+        self.assertEqual(fetch_open_fulltext.FIG_MENTION_RE.findall("如图 3 所示"), ["3"])
+
+        with temporary_directory() as directory:
+            proj = Path(directory) / "byop-manifest"
+            create_fixture(proj, evidence_strength="partial")
+            sc = empty_row("screening.csv")
+            sc.update(
+                {
+                    "record_id": "R01",
+                    "study_id": "S01",
+                    "title": "Paywalled Chinese Study",
+                    "authors": "张三",
+                    "year": "2025",
+                    "venue": "计算机学报",
+                    "document_type": "journal paper",
+                    "doi": "10.11897/SP.J.1016.2025.99999",
+                    "candidate_source": "CNKI",
+                    "retrieval_date": "2026-01-01",
+                    "version_relation": "independent",
+                    "pass_a_decision": "keep",
+                    "pass_b_decision": "keep",
+                    "full_text_status": "abstract_only",
+                    "final_decision": "keep",
+                }
+            )
+            write_csv(proj, "screening.csv", [sc])
+
+            mocked_abstract = (
+                {"sections": [{"heading": "Abstract", "text": "Only abstract."}], "tables": [], "figures": []},
+                "Crossref",
+                None,
+            )
+            with mock.patch.object(fetch_open_fulltext, "fetch_doi_abstract_fallback", return_value=mocked_abstract):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = fetch_open_fulltext.main([str(proj)])
+            self.assertEqual(rc, 0, buf.getvalue())
+            manifest = proj / "missing_fulltext_manifest.csv"
+            self.assertTrue(manifest.is_file())
+            m_rows = atomic_io.read_csv_rows(manifest)
+            self.assertEqual(len(m_rows), 1)
+            self.assertEqual(m_rows[0]["record_id"], "R01")
+            self.assertEqual(m_rows[0]["suggested_pdf_filename"], "R01.pdf")
+
+
+class ComplianceAndBlindAuditTests(unittest.TestCase):
+    def test_prisma_ai_no_false_positive_while_prisma_2020_still_errors(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "prisma-ai-ok"
+            create_fixture(
+                proj,
+                draft=(
+                    "# Targeted Review\n\n"
+                    "Evidence synthesis [1].\n\n"
+                    "## AI Assistance Disclosure\n"
+                    "Following Cochrane RAISE 2026 and PRISMA-AI guidance, all outputs were verified by human authors.\n"
+                ),
+            )
+            with redirect_stdout(io.StringIO()):
+                sync_derived.main([str(proj)])
+            out_ok = proj / "lint_ok.json"
+            with redirect_stdout(io.StringIO()):
+                review_lint.main([str(proj), "--output", str(out_ok)])
+            rep_ok = json.loads(out_ok.read_text(encoding="utf-8"))
+            ok_errors = [i["message"] for i in rep_ok["issues"] if i["severity"] == "error"]
+            ok_warnings = [i["message"] for i in rep_ok["issues"] if i["severity"] == "warning"]
+            self.assertFalse(any("systematic review" in e.lower() for e in ok_errors), ok_errors)
+            self.assertFalse(any("AI assistance disclosure" in w for w in ok_warnings), ok_warnings)
+
+            # Unnegated PRISMA 2020 claim must still error
+            (proj / "review_draft.md").write_text(
+                "# Targeted Review\n\nThis study follows PRISMA 2020 systematic review guidelines [1].\n",
+                encoding="utf-8",
+            )
+            out_bad = proj / "lint_bad.json"
+            with redirect_stdout(io.StringIO()):
+                rc_bad = review_lint.main([str(proj), "--output", str(out_bad)])
+            self.assertEqual(rc_bad, 1)
+            rep_bad = json.loads(out_bad.read_text(encoding="utf-8"))
+            bad_errors = [i["message"] for i in rep_bad["issues"] if i["severity"] == "error"]
+            self.assertTrue(any("systematic review" in e.lower() for e in bad_errors), bad_errors)
+
+    def test_blind_audit_is_readonly_and_catches_tampered_citation_report(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "blind-audit"
+            create_fixture(
+                proj,
+                draft=(
+                    "# Targeted Review\n\n"
+                    "Core claim supported by [1].\n\n"
+                    "## AI Assistance Disclosure\n"
+                    "Following Cochrane RAISE 2026 and PRISMA-AI, all evidence tables were verified by humans.\n"
+                ),
+            )
+            with redirect_stdout(io.StringIO()):
+                sync_derived.main([str(proj)])
+            meta_before = (proj / "metadata.json").read_bytes()
+
+            out_report = Path(directory) / "blind_report.json"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                review_lint.main([str(proj), "--blind-audit", "--output", str(out_report)])
+            meta_after = (proj / "metadata.json").read_bytes()
+            self.assertEqual(meta_before, meta_after, "--blind-audit must not mutate metadata.json")
+
+            rep = json.loads(out_report.read_text(encoding="utf-8"))
+            self.assertEqual(rep["audit_mode"], "blind_audit")
+            self.assertIn("artifact_hashes", rep)
+            self.assertIn("screening.csv", rep["artifact_hashes"])
+            self.assertIsInstance(rep["blind_audit_findings"], list)
+
+            # Inject a failing citation_verification_report.json -> strict blind audit must exit 1
+            atomic_io.atomic_write_json(
+                proj / "citation_verification_report.json",
+                {
+                    "records": [
+                        {
+                            "record_id": "R01",
+                            "status": "not_found",
+                            "claimed_title": "Fixture study",
+                        }
+                    ]
+                },
+            )
+            out_fail = Path(directory) / "blind_fail.json"
+            with redirect_stdout(io.StringIO()):
+                rc_fail = review_lint.main([str(proj), "--blind-audit", "--strict", "--output", str(out_fail)])
+            self.assertEqual(rc_fail, 1)
+            rep_fail = json.loads(out_fail.read_text(encoding="utf-8"))
+            self.assertTrue(len(rep_fail["blind_audit_findings"]) >= 1)
+
+
+class CoCitationSentinelAndStatusTests(unittest.TestCase):
+    def test_co_citation_expansion_and_sentinel_recall_gate(self) -> None:
+        with temporary_directory() as directory:
+            proj = Path(directory) / "cocite-sentinel"
+            create_fixture(proj)
+            rows = [
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": "R01",
+                    "study_id": "S01",
+                    "title": "Seed Paper One",
+                    "authors": "Alice Smith",
+                    "year": "2025",
+                    "venue": "ICML",
+                    "document_type": "conference paper",
+                    "doi": "10.1000/seed.1",
+                    "candidate_source": "OpenAlex",
+                    "retrieval_date": "2026-01-01",
+                    "version_relation": "independent",
+                    "pass_a_decision": "keep",
+                    "pass_b_decision": "keep",
+                    "full_text_status": "full_text",
+                    "final_decision": "keep",
+                },
+                {
+                    **empty_row("screening.csv"),
+                    "record_id": "R02",
+                    "study_id": "S02",
+                    "title": "Seed Paper Two",
+                    "authors": "Bob Jones",
+                    "year": "2025",
+                    "venue": "NeurIPS",
+                    "document_type": "conference paper",
+                    "doi": "10.1000/seed.2",
+                    "candidate_source": "OpenAlex",
+                    "retrieval_date": "2026-01-01",
+                    "version_relation": "independent",
+                    "pass_a_decision": "keep",
+                    "pass_b_decision": "keep",
+                    "full_text_status": "full_text",
+                    "final_decision": "keep",
+                },
+            ]
+            write_csv(proj, "screening.csv", rows)
+
+            oa_seed_1 = {
+                "id": "https://openalex.org/W1",
+                "doi": "https://doi.org/10.1000/seed.1",
+                "display_name": "Seed Paper One",
+                "referenced_works": ["https://openalex.org/W999", "https://openalex.org/W888"],
+            }
+            oa_seed_2 = {
+                "id": "https://openalex.org/W2",
+                "doi": "https://doi.org/10.1000/seed.2",
+                "display_name": "Seed Paper Two",
+                "referenced_works": ["https://openalex.org/W999"],
+            }
+            oa_foundational = {
+                "id": "https://openalex.org/W999",
+                "doi": "https://doi.org/10.1000/foundational.999",
+                "display_name": "Foundational Co-Cited Architecture",
+                "publication_year": 2024,
+                "cited_by_count": 500,
+                "authorships": [{"author": {"display_name": "Carol Lee"}}],
+                "primary_location": {"source": {"display_name": "NeurIPS", "type": "conference"}},
+                "type": "article",
+                "is_retracted": False,
+            }
+
+            def fake_http(url: str, *, headers: dict, timeout: float = 20.0, **kwargs: object):
+                if "10.1000/seed.1" in url or "10.1000%2Fseed.1" in url:
+                    return 200, json.dumps(oa_seed_1), None
+                if "10.1000/seed.2" in url or "10.1000%2Fseed.2" in url:
+                    return 200, json.dumps(oa_seed_2), None
+                if "W999" in url:
+                    return 200, json.dumps({"results": [oa_foundational]}), None
+                return 200, json.dumps({"results": []}), None
+
+            with mock.patch.object(lit_search, "http_get_text", side_effect=fake_http):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = lit_search.main(
+                        [
+                            str(proj),
+                            "--co-citation",
+                            "--min-co-citations",
+                            "2",
+                            "--sentinel-dois",
+                            "10.1000/foundational.999,10.1000/missing.sentinel",
+                            "--fail-on-missing-sentinels",
+                        ]
+                    )
+            self.assertEqual(rc, 1, buf.getvalue())
+            out = json.loads(buf.getvalue())
+            self.assertEqual(out["candidates_added"], 1)
+            self.assertEqual(out["sentinel_check"]["matched"], 1)
+            self.assertEqual(out["sentinel_check"]["missing"], 1)
+            self.assertEqual(out["sentinel_check"]["missing_items"], ["10.1000/missing.sentinel"])
+
+            sl_rows = atomic_io.read_csv_rows(proj / "search_log.csv")
+            self.assertTrue(any(r["search_method"] == "co_citation" for r in sl_rows))
+
+    def test_review_status_project_summary_and_offline_doctor(self) -> None:
+        buf_doc = io.StringIO()
+        with redirect_stdout(buf_doc):
+            rc_doc = review_status.main(["--doctor"])
+        self.assertEqual(rc_doc, 0, buf_doc.getvalue())
+        doc = json.loads(buf_doc.getvalue())
+        self.assertEqual(doc["mode"], "doctor")
+        self.assertTrue(doc["python"]["meets_min_3_8"])
+        self.assertTrue(doc["bundled_contracts"]["datapackage_template_ok"])
+
+        with temporary_directory() as directory:
+            proj = Path(directory) / "status-proj"
+            create_fixture(proj)
+            buf_st = io.StringIO()
+            with redirect_stdout(buf_st):
+                rc_st = review_status.main([str(proj)])
+            self.assertEqual(rc_st, 0, buf_st.getvalue())
+            st = json.loads(buf_st.getvalue())
+            self.assertEqual(st["mode"], "project_status")
+            self.assertEqual(st["counts"]["candidates"], 1)
+            self.assertEqual(st["counts"]["keep"], 1)
+            self.assertIn("screening.csv", st["tables"])
+            self.assertTrue(len(st["tables"]["screening.csv"]["sha256"]) == 16)
 
 
 if __name__ == "__main__":

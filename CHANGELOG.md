@@ -4,6 +4,25 @@ All notable changes to `evidence-lit-review` (formerly `lit-review-v2`) will be 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.0] - 2026-12-25
+
+### Added
+- **Windows-safe encoding-aware atomic I/O & self-contained Frictionless bus contract (`scripts/atomic_io.py`, `scripts/datapackage_v3.json`)**: Implements 4-stage durable writes (`flush + os.fsync + SHA-256 readback + os.replace` with Windows `PermissionError` retry/backoff and `.tmp` cleanup), preserves `utf-8-sig` BOM for `.csv` files (Windows Excel safe) and BOM-free `utf-8` for JSON/Markdown/BibTeX, logs writes to `.evidence_state/journal.jsonl`, supports `utf-8-sig -> utf-8 -> gb18030` decoding fallback for CNKI exports, and emits `<project_dir>/datapackage.json` during `init_review_project.py`, `sync_derived.py`, and `migrate_v2_to_v3.py`.
+- **GB/T 7714—2025 / 2015 cross-table bibliography rendering (`scripts/sync_derived.py --bib-style`)**: Adds `--bib-style auto|gbt7714-2025|gbt7714-2015|apa` (auto-selecting `gbt7714-2025` for Chinese drafts and `apa` for English) using cross-table joins on `screening.csv` and `bibliometrics.csv` without adding columns to `reference_map.csv` (Title Case foreign surnames like `Einstein A`, `[PP/OL]` preprints, `[DS/OL]` datasets, `[D]`/`[D/OL]` theses, online-only `[YYYY-MM-DD]` citation dates, and CSTR/DOI PIDs).
+- **CNKI `doi.org` / CSTR verification waterfall & Chinese PDF full-text support (`scripts/verify_citations.py`, `scripts/fetch_open_fulltext.py`)**: Cascades publisher DOIs through `Crossref -> OpenAlex -> doi.org CSL-JSON/HTML/Handle API` and resolves CSTR persistent identifiers (`CSTR:` prefix or `cstr.cn` URL) without extra CSV columns; reports JS/login-gated handles honestly as `handle_resolved_title_unverified` (`warning` in `review_lint.py` rather than false `not_found`); adds Chinese academic PDF heading/table/figure & role-adaptive section regexes plus `missing_fulltext_manifest.csv` for legal BYOP institutional PDF retrieval.
+- **Co-citation expansion & ARISMA sentinel recall check (`scripts/lit_search.py`)**: Adds `--co-citation` (`--min-co-citations`, logging `search_method = "co_citation"`) and `--sentinel-dois` (`--fail-on-missing-sentinels`) for foundational recall verification.
+- **Consolidated cold-start status & environment doctor (`scripts/review_status.py`) + blank-context `--blind-audit` (`scripts/review_lint.py`)**: Provides 30-second cold-start project orientation JSON (`<project_dir>`) and zero-cost environment diagnostics (`--doctor [--check-network]`), plus read-only `--blind-audit` mode emitting on-disk `SHA-256` artifact hashes and rule-stripped findings.
+- **Tier-0 contract & isolation CI gates (`tests/test_skill_spec.py`, `tests/test_scripts.py`)**: Verifies all 11 CLI scripts under `python -I --help`, enforces bidirectional `scripts-cli.md` ↔ `argparse` flag parity, checks `datapackage_v3.json` ↔ `schema.py` alignment, enforces dual-zone `SKILL.md` description budgets (`220–420` chars, zero `< >`, `<= 80` lines), checks bilingual `README` sync, and adds 20+ regression/mutation tests.
+
+### Changed
+- **AI disclosure alignment (`scripts/schema.py`, `scripts/review_lint.py`, `SKILL.md`, `references/*`)**: Aligns default disclosure metadata and templates with **Cochrane RAISE 2026 / PRISMA-AI** and 5-element audit retention (following PRISMA Executive Committee's non-endorsement of `PRISMA-trAIce`), while preserving full backward compatibility for archived `PRISMA-trAIce` reviews.
+- **`SKILL.md` dual-zone description slimming**: Tightened `description` from 836 to 400 characters with front-loaded bilingual triggers inside the first 160 characters and zero `< >` angle brackets while keeping `SKILL.md` strictly `<= 80` lines.
+
+### Fixed
+- **CJK title & author stripping in `scripts/verify_citations.py`**: Fixed `normalize_text()` and `first_author_surname()` so Chinese paper titles and author names are preserved (`\u4e00-\u9fff` + `NFKD`) rather than stripped to empty strings (`title_similarity == 0.0`).
+- **False-positive `SYS_CLAIM_RE` block on `PRISMA-AI` in `scripts/review_lint.py`**: Expanded the negative lookahead from `(?!-traice\b)` to `(?!-(?:traice|ai)\b)` so citing `PRISMA-AI` in disclosure prose no longer triggers a false systematic-review claim error.
+- **Isolated Python (`python -I`) imports across all CLI scripts**: Added explicit parent-directory `sys.path` guards to all 11 CLI scripts and loopback `NO_PROXY` protection for local endpoints.
+
 ## [3.2.0] - 2026-12-22
 
 ### Added
@@ -64,7 +83,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Hardened `scripts/review_lint.py` against second-order bypasses**:
   - Cross-checks `screening.full_text_status` against `evidence_table.evidence_strength == "strong"` and detects Chinese abstract/metadata locators as well as vague `strong` locators lacking concrete full-text anchors.
   - Flags empty `claim_registry.csv` on populated multi-study reviews and empty `comparison_matrix.csv` + `conflict_matrix.csv` on `>=3`-study reviews.
-  - Upgrades anti-boilerplate checks to catch pairwise column cloning (`>=0.90` similarity or prefix-stripped equality), majority-column repetition (`>=75%`), near-collinear strength–quality mappings (`>=83%`), and stub tokens (`-`, `N/A`, `TBD`, `See paper`).
+  - Upgrades anti-boilerplate checks to catch pairwise column cloning (`>=0.90` similarity or prefix-stripped equality), majority-column repetition (`>=75%`), near-collinear strength–quality mappings (`>=83%`), and stub tokens (`-`, `N/A`, placeholder abbreviations, `See paper`).
   - Tightens split catch-all citation detection to require every kept study in `>=5`-paper reviews to appear in at least one narrow citation (`<=3` refs).
   - Enforces protocol criteria (`inclusion_criteria`, `exclusion_criteria`) and reproducible `search_log.csv` (`query_or_seed`, `hit_count`, `search_mode='systematic'`) in `systematic` mode.
   - Checks `claim_registry.csv` `partial_dependency` and `confidence` consistency against supporting study strengths, and validates `draft_section` references against actual Markdown headings.

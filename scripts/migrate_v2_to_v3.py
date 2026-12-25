@@ -11,26 +11,34 @@ import shutil
 import sys
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 try:
+    from atomic_io import atomic_write_csv, atomic_write_json, atomic_write_text, read_csv_rows
     from schema import (
         CSV_SCHEMAS,
         SCHEMA_VERSION,
         default_ai_disclosure,
         extract_arxiv_and_openreview,
         record_verification_tool,
+        write_project_datapackage,
     )
 except ImportError:  # pragma: no cover
+    from .atomic_io import atomic_write_csv, atomic_write_json, atomic_write_text, read_csv_rows
     from .schema import (
         CSV_SCHEMAS,
         SCHEMA_VERSION,
         default_ai_disclosure,
         extract_arxiv_and_openreview,
         record_verification_tool,
+        write_project_datapackage,
     )
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 AI_DISCLOSURE_MARKER_RE = re.compile(
-    r"AI\s*辅助|人工复核|AI[- ]assist|human\s+verif|Cochrane-RAISE|PRISMA-trAIce",
+    r"AI\s*辅助|人工复核|AI[- ]assist|human\s+verif|Cochrane[\s\-]+RAISE|PRISMA-AI|PRISMA-trAIce",
     re.IGNORECASE,
 )
 
@@ -39,19 +47,8 @@ def cell(row: dict, col: str) -> str:
     return (row.get(col) or "").strip()
 
 
-def read_csv_rows(path: Path) -> list[dict[str, str]]:
-    if not path.exists():
-        return []
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
-
-
 def write_csv_rows(path: Path, fieldnames: list[str], rows: list[dict[str, object]]) -> None:
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({field: row.get(field, "") for field in fieldnames})
+    atomic_write_csv(path, fieldnames, rows, project_dir=path.parent, caller="migrate_v2_to_v3.py")
 
 
 def infer_search_method(row: dict[str, str]) -> str:
@@ -87,7 +84,7 @@ def inject_draft_disclosure_if_missing(draft_text: str, model_name: str) -> str:
     if is_zh:
         note_block = (
             "\n\n### AI 辅助与人工复核声明\n\n"
-            f"本综述采用 `{model_label}` 配合 `evidence-lit-review` 确定性脚本开展结构化检索筛选、证据提取与草稿综合（遵循 Cochrane-RAISE / PRISMA-trAIce 透明报告原则）；"
+            f"本综述采用 `{model_label}` 配合 `evidence-lit-review` 确定性脚本开展结构化检索筛选、证据提取与草稿综合（遵循 Cochrane RAISE 2026 与 PRISMA-AI 透明报告原则）；"
             "当前人工复核状态见 `metadata.json`（`human_verification_status`），最终学术判断与原文核验责任由人类研究者承担。\n"
         )
         m = re.search(r"^(##\s+3\.\s+.+)$", draft_text, re.MULTILINE)
@@ -95,7 +92,7 @@ def inject_draft_disclosure_if_missing(draft_text: str, model_name: str) -> str:
         note_block = (
             "\n\n### AI Assistance and Human Verification Disclosure\n\n"
             f"This review used `{model_label}` with `evidence-lit-review` deterministic scripts for structured screening, extraction, and synthesis "
-            "(aligned with Cochrane-RAISE / PRISMA-trAIce reporting principles); see `metadata.json` for `human_verification_status`. "
+            "(aligned with Cochrane RAISE 2026 and PRISMA-AI reporting principles); see `metadata.json` for `human_verification_status`. "
             "Human researchers retain final accountability for source verification.\n"
         )
         m = re.search(r"^(##\s+3\.\s+.+)$", draft_text, re.MULTILINE)
@@ -230,7 +227,7 @@ def migrate_project(
         else:
             if not disc.get("model_or_agent"):
                 disc["model_or_agent"] = model_used
-        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        atomic_write_json(meta_path, meta, project_dir=target_dir, caller="migrate_v2_to_v3.py")
         record_verification_tool(meta_path, "migrate_v2_to_v3.py")
 
     # 9. Inject transparent AI disclosure subsection in review_draft.md if absent
@@ -238,7 +235,9 @@ def migrate_project(
         draft_txt = draft_path.read_text(encoding="utf-8")
         updated_draft = inject_draft_disclosure_if_missing(draft_txt, model_used)
         if updated_draft != draft_txt:
-            draft_path.write_text(updated_draft, encoding="utf-8")
+            atomic_write_text(draft_path, updated_draft, encoding="utf-8", project_dir=target_dir, caller="migrate_v2_to_v3.py")
+
+    write_project_datapackage(target_dir, caller="migrate_v2_to_v3.py")
 
     # 10. Re-run sync_derived.py to regenerate v3 reference_map.csv, coverage_audit.csv, .bib, and .csl.json
     try:

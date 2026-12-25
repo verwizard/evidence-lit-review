@@ -10,6 +10,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,20 +19,34 @@ from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 try:
-    from schema import extract_arxiv_and_openreview, record_verification_tool
+    from atomic_io import atomic_write_json, install_loopback_no_proxy, read_csv_rows
+    from schema import extract_arxiv_and_openreview, extract_cstr_id, fold_doi, record_verification_tool
 except ImportError:  # pragma: no cover - supports python -m scripts.verify_citations
-    from .schema import extract_arxiv_and_openreview, record_verification_tool
+    from .atomic_io import atomic_write_json, install_loopback_no_proxy, read_csv_rows
+    from .schema import extract_arxiv_and_openreview, extract_cstr_id, fold_doi, record_verification_tool
 
 CROSSREF_WORKS_URL = "https://api.crossref.org/works/"
 OPENALEX_WORKS_URL = "https://api.openalex.org/works"
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
 OPENREVIEW_API2_URL = "https://api2.openreview.net/notes?id="
+DOI_ORG_BASE_URL = "https://doi.org/"
+DOI_HANDLE_API_URL = "https://doi.org/api/handles/"
+CSTR_BASE_URL = "https://www.cstr.cn/"
 ATOM_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
 
 ARXIV_DOI_RE = re.compile(r"^10\.48550/arxiv\.([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z\-]+/[0-9]{7}(?:v\d+)?)$", re.IGNORECASE)
 ARXIV_URL_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z\-]+/[0-9]{7}(?:v\d+)?)", re.IGNORECASE)
 WITHDRAWN_RE = re.compile(r"\bwithdrawn\b|\bretracted\b", re.IGNORECASE)
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+BOT_TITLE_RE = re.compile(
+    r"^(?:just\s+a\s+moment|attention\s+required|access\s+denied|403\s+forbidden|404\s+not\s+found|error|cloudflare|captcha|安全验证|访问受限)$",
+    re.IGNORECASE,
+)
 
 
 def cell(row: dict, column: str) -> str:
@@ -39,7 +54,10 @@ def cell(row: dict, column: str) -> str:
 
 
 def normalize_text(text: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())).strip()
+    folded = "".join(
+        ch for ch in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(ch)
+    )
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\u4e00-\u9fff\s]", " ", folded.lower())).strip()
 
 
 def title_similarity(claimed: str, observed: str) -> float:
@@ -70,7 +88,11 @@ def extract_arxiv_id(doi: str, url: str, explicit_arxiv: str = "") -> str | None
 def first_author_surname(authors: str) -> str:
     if not authors:
         return ""
-    first = re.split(r"[;]|(?:\band\b)", authors, maxsplit=1)[0].strip()
+    first = re.split(r"[;、，]|(?:\band\b)", authors, maxsplit=1)[0].strip()
+    if not first:
+        return ""
+    if CJK_RE.search(first) and " " not in first and "," not in first:
+        return normalize_text(first)
     if "," in first:
         return normalize_text(first.split(",", 1)[0])
     parts = first.split()
@@ -80,7 +102,7 @@ def first_author_surname(authors: str) -> str:
 def build_headers(mailto: str | None) -> dict[str, str]:
     contact = f" (mailto:{mailto})" if mailto else ""
     return {
-        "User-Agent": f"evidence-lit-review-citation-verifier/3.0.1{contact}",
+        "User-Agent": f"evidence-lit-review-citation-verifier/3.3.0{contact}",
         "Accept": "application/json, application/atom+xml;q=0.9, */*;q=0.8",
     }
 
@@ -393,6 +415,197 @@ def lookup_openreview_id(
     }, None
 
 
+def _extract_html_meta(body: str, names: tuple[str, ...]) -> list[str]:
+    found: list[str] = []
+    for meta_tag in re.findall(r"<meta\b[^>]+>", body or "", flags=re.IGNORECASE):
+        nm = re.search(r'\b(?:name|property)\s*=\s*["\']([^"\']+)["\']', meta_tag, flags=re.IGNORECASE)
+        ct = re.search(r'\bcontent\s*=\s*["\']([^"\']+)["\']', meta_tag, flags=re.IGNORECASE)
+        if nm and ct and nm.group(1).strip().lower() in names:
+            val = re.sub(r"\s+", " ", html.unescape(ct.group(1))).strip()
+            if val:
+                found.append(val)
+    return found
+
+
+def _parse_landing_html_metadata(body: str, *, source: str, doi_or_pid: str, url: str) -> dict | None:
+    titles = _extract_html_meta(body, ("citation_title", "dc.title", "og:title", "title"))
+    matched_title = titles[0] if titles else ""
+    if not matched_title:
+        tm = re.search(r"<title[^>]*>(.*?)</title>", body or "", flags=re.IGNORECASE | re.DOTALL)
+        if tm:
+            raw_t = re.sub(r"\s+", " ", html.unescape(tm.group(1))).strip()
+            # Trim common portal suffixes like " - 中国知网" or " | CNKI"
+            raw_t = re.sub(r"\s*[-|—–]\s*(?:中国知网|CNKI|万方数据|维普网|国家科技图书文献中心|CSTR).*$", "", raw_t, flags=re.IGNORECASE).strip()
+            matched_title = raw_t
+    if not matched_title or BOT_TITLE_RE.match(matched_title):
+        return None
+    dates = _extract_html_meta(body, ("citation_publication_date", "citation_date", "dc.date", "article:published_time"))
+    matched_year = ""
+    for d in dates:
+        ym = re.search(r"\b(19|20)\d{2}\b", d)
+        if ym:
+            matched_year = ym.group(0)
+            break
+    raw_authors = _extract_html_meta(body, ("citation_author", "dc.creator", "author"))
+    surnames: set[str] = set()
+    for a in raw_authors:
+        for tok in re.split(r"[;、，]", a):
+            sn = first_author_surname(tok.strip())
+            if sn:
+                surnames.add(sn)
+    return {
+        "source": source,
+        "matched_title": matched_title,
+        "matched_year": matched_year,
+        "matched_doi": doi_or_pid,
+        "surnames": surnames,
+        "is_retracted": bool(WITHDRAWN_RE.search(matched_title)),
+        "cited_by_count": None,
+        "oa_url": url,
+    }
+
+
+def lookup_doi_org_handle(
+    doi: str,
+    *,
+    headers: dict[str, str],
+    timeout: float,
+) -> tuple[dict | None, str | None]:
+    """Fallback resolver for CNKI / non-Crossref DOIs via doi.org content negotiation and Handle API."""
+    clean = normalize_doi(doi)
+    if not clean:
+        return None, "not_found"
+    csl_headers = dict(headers)
+    csl_headers["Accept"] = "application/vnd.citationstyles.csl+json;q=1.0, application/json;q=0.9, text/html;q=0.5"
+    doi_url = DOI_ORG_BASE_URL + urllib.parse.quote(clean, safe="/")
+    status, body, err = http_get_text(doi_url, headers=csl_headers, timeout=timeout)
+    if status == 406:
+        html_headers = dict(headers)
+        html_headers["Accept"] = "text/html, application/xhtml+xml;q=0.9, */*;q=0.8"
+        status, body, err = http_get_text(doi_url, headers=html_headers, timeout=timeout)
+    if status == 200 and body:
+        stripped = body.lstrip()
+        if stripped.startswith("{"):
+            try:
+                csl = json.loads(stripped)
+                if isinstance(csl, dict) and csl.get("title"):
+                    raw_t = csl.get("title")
+                    matched_title = re.sub(r"\s+", " ", html.unescape(str(raw_t[0] if isinstance(raw_t, list) else raw_t))).strip()
+                    dp = (csl.get("issued") or {}).get("date-parts") or [[None]]
+                    matched_year = str(dp[0][0]) if dp and dp[0] and dp[0][0] else ""
+                    surnames: set[str] = set()
+                    for a in csl.get("author") or []:
+                        if isinstance(a, dict):
+                            fam = a.get("family") or a.get("literal") or ""
+                            sn = first_author_surname(str(fam))
+                            if sn:
+                                surnames.add(sn)
+                    return {
+                        "source": "doi.org CSL-JSON",
+                        "matched_title": matched_title,
+                        "matched_year": matched_year,
+                        "matched_doi": str(csl.get("DOI") or clean),
+                        "surnames": surnames,
+                        "is_retracted": bool(WITHDRAWN_RE.search(matched_title)),
+                        "cited_by_count": None,
+                        "oa_url": str(csl.get("URL") or doi_url),
+                    }, None
+            except json.JSONDecodeError:
+                pass
+        parsed_html = _parse_landing_html_metadata(body, source="doi.org Landing", doi_or_pid=clean, url=doi_url)
+        if parsed_html:
+            return parsed_html, None
+
+    # Handle API fallback (verifies DOI handle exists even when CNKI landing page is JS/login-gated)
+    handle_url = DOI_HANDLE_API_URL + urllib.parse.quote(clean, safe="/")
+    h_status, h_body, h_err = http_get_text(handle_url, headers=headers, timeout=timeout)
+    if h_status == 200 and h_body:
+        try:
+            payload = json.loads(h_body)
+        except json.JSONDecodeError:
+            payload = {}
+        if isinstance(payload, dict) and payload.get("responseCode") == 1:
+            target_url = doi_url
+            for val in payload.get("values") or []:
+                if isinstance(val, dict) and str(val.get("type") or "").upper() == "URL":
+                    data_obj = val.get("data")
+                    if isinstance(data_obj, dict) and data_obj.get("value"):
+                        target_url = str(data_obj["value"]).strip()
+                        break
+            return {
+                "source": "doi.org Handle",
+                "matched_title": "",
+                "matched_year": "",
+                "matched_doi": clean,
+                "surnames": set(),
+                "is_retracted": False,
+                "cited_by_count": None,
+                "oa_url": target_url,
+                "handle_only": True,
+            }, None
+        if isinstance(payload, dict) and payload.get("responseCode") == 100:
+            return None, "not_found"
+    if status == 404 or h_status == 404:
+        return None, "not_found"
+    return None, h_err or err or "not_found"
+
+
+def lookup_cstr_id(
+    cstr_id: str,
+    *,
+    headers: dict[str, str],
+    timeout: float,
+) -> tuple[dict | None, str | None]:
+    """Resolve Chinese CSTR persistent identifier via cstr.cn."""
+    clean = (cstr_id or "").strip()
+    if not clean:
+        return None, "not_found"
+    cstr_url = CSTR_BASE_URL + urllib.parse.quote(clean, safe="/._-")
+    cstr_headers = dict(headers)
+    cstr_headers["Accept"] = "application/json, text/html;q=0.9, */*;q=0.8"
+    status, body, err = http_get_text(cstr_url, headers=cstr_headers, timeout=timeout)
+    if status == 200 and body:
+        stripped = body.lstrip()
+        if stripped.startswith("{"):
+            try:
+                payload = json.loads(stripped)
+                data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else payload
+                if isinstance(data, dict):
+                    raw_t = data.get("title") or data.get("titleZh") or data.get("titleEn") or ""
+                    if raw_t:
+                        matched_title = re.sub(r"\s+", " ", html.unescape(str(raw_t))).strip()
+                        yr_m = re.search(r"\b(19|20)\d{2}\b", str(data.get("publishDate") or data.get("year") or ""))
+                        return {
+                            "source": "CSTR",
+                            "matched_title": matched_title,
+                            "matched_year": yr_m.group(0) if yr_m else "",
+                            "matched_doi": f"CSTR:{clean}",
+                            "surnames": set(),
+                            "is_retracted": bool(WITHDRAWN_RE.search(matched_title)),
+                            "cited_by_count": None,
+                            "oa_url": cstr_url,
+                        }, None
+            except json.JSONDecodeError:
+                pass
+        parsed_html = _parse_landing_html_metadata(body, source="CSTR", doi_or_pid=f"CSTR:{clean}", url=cstr_url)
+        if parsed_html:
+            return parsed_html, None
+        return {
+            "source": "CSTR",
+            "matched_title": "",
+            "matched_year": "",
+            "matched_doi": f"CSTR:{clean}",
+            "surnames": set(),
+            "is_retracted": False,
+            "cited_by_count": None,
+            "oa_url": cstr_url,
+            "handle_only": True,
+        }, None
+    if status == 404:
+        return None, "not_found"
+    return None, err or f"HTTP {status}"
+
+
 def evaluate_match(
     record: dict[str, str],
     match: dict,
@@ -408,10 +621,21 @@ def evaluate_match(
     author_matched = (
         (not surname)
         or (not matched_surnames)
-        or any(surname == s or s.endswith(f" {surname}") for s in matched_surnames)
+        or any(
+            surname == s
+            or s.endswith(f" {surname}")
+            or (bool(CJK_RE.search(surname)) and (surname in s or s in surname))
+            for s in matched_surnames
+        )
     )
 
-    if match.get("is_retracted"):
+    if match.get("handle_only"):
+        status = "handle_resolved_title_unverified"
+        reason = (
+            f"Persistent identifier handle resolved via {match['source']} ({match.get('oa_url') or ''}), "
+            "but landing-page title metadata was not machine-readable (manual title spot-check recommended)."
+        )
+    elif match.get("is_retracted"):
         status = "retracted"
         reason = f"Record flagged as retracted/withdrawn by {match['source']}."
     elif sim < similarity_threshold:
@@ -454,16 +678,14 @@ def load_target_records(project: Path, *, include_excluded: bool) -> list[dict[s
     ref_map_path = project / "reference_map.csv"
     records: list[dict[str, str]] = []
     if screening_path.exists():
-        with screening_path.open("r", encoding="utf-8-sig", newline="") as handle:
-            for row in csv.DictReader(handle):
-                if include_excluded or cell(row, "final_decision") == "keep":
-                    records.append(row)
+        for row in read_csv_rows(screening_path):
+            if include_excluded or cell(row, "final_decision") == "keep":
+                records.append(row)
     elif ref_map_path.exists():
-        with ref_map_path.open("r", encoding="utf-8-sig", newline="") as handle:
-            for row in csv.DictReader(handle):
-                row_copy = dict(row)
-                row_copy.setdefault("final_decision", "keep")
-                records.append(row_copy)
+        for row in read_csv_rows(ref_map_path):
+            row_copy = dict(row)
+            row_copy.setdefault("final_decision", "keep")
+            records.append(row_copy)
     return records
 
 
@@ -475,34 +697,40 @@ def verify_project(
     timeout: float = 15.0,
     similarity_threshold: float = 0.85,
 ) -> dict[str, object]:
+    install_loopback_no_proxy()
     headers = build_headers(mailto)
     records = load_target_records(project, include_excluded=include_excluded)
 
-    # Pre-fetch non-arXiv publisher DOIs in batch from OpenAlex (even when arxiv_id is also recorded)
+    # Pre-fetch non-arXiv, non-CSTR publisher DOIs in batch from OpenAlex
     non_arxiv_dois = sorted(
         {
             normalize_doi(cell(r, "doi"))
             for r in records
-            if cell(r, "doi") and not normalize_doi(cell(r, "doi")).lower().startswith("10.48550/arxiv.")
+            if cell(r, "doi")
+            and not fold_doi(cell(r, "doi")).startswith("10.48550/arxiv.")
+            and not cell(r, "doi").strip().lower().startswith("cstr:")
         }
     )
     oa_batch, _ = lookup_openalex_batch_dois(non_arxiv_dois, headers=headers, mailto=mailto, timeout=timeout)
 
     results: list[dict[str, object]] = []
     for rec in records:
-        doi = normalize_doi(cell(rec, "doi"))
+        raw_doi = cell(rec, "doi")
         url = cell(rec, "source_url")
         title = cell(rec, "title")
+        cstr_id = extract_cstr_id(raw_doi, url)
+        doi = "" if raw_doi.lower().startswith("cstr:") else normalize_doi(raw_doi)
+        folded_doi = fold_doi(doi)
         arxiv_id = extract_arxiv_id(doi, url, cell(rec, "arxiv_id"))
         _, openreview_id = extract_arxiv_and_openreview(doi, url, arxiv_id or "", cell(rec, "openreview_id"))
-        has_publisher_doi = bool(doi) and not doi.lower().startswith("10.48550/arxiv.")
+        has_publisher_doi = bool(doi) and not folded_doi.startswith("10.48550/arxiv.")
 
         match: dict | None = None
         last_err: str | None = None
 
         if has_publisher_doi:
             cr_match, cr_err = lookup_crossref_doi(doi, headers=headers, timeout=timeout)
-            oa_cached = oa_batch.get(doi.lower())
+            oa_cached = oa_batch.get(folded_doi)
             if cr_match:
                 match = cr_match
                 if oa_cached:
@@ -516,7 +744,13 @@ def verify_project(
                 match = oa_cached
             else:
                 last_err = cr_err
-                if cr_err != "not_found":
+                # CNKI / non-Crossref publisher DOI fallback via doi.org content negotiation & Handle API
+                dh_match, dh_err = lookup_doi_org_handle(doi, headers=headers, timeout=timeout)
+                if dh_match:
+                    match = dh_match
+                elif dh_err and dh_err != "not_found" and last_err in (None, "not_found"):
+                    last_err = dh_err
+                if not match and cr_err != "not_found":
                     if arxiv_id:
                         ax_match, ax_err = lookup_arxiv_id(arxiv_id, headers=headers, timeout=timeout)
                         if ax_match:
@@ -529,6 +763,13 @@ def verify_project(
                             match = oa_match
                         elif oa_err:
                             last_err = oa_err
+        elif cstr_id:
+            match, last_err = lookup_cstr_id(cstr_id, headers=headers, timeout=timeout)
+            if (not match or match.get("handle_only")) and title:
+                oa_match, _ = lookup_openalex_title(title, headers=headers, mailto=mailto, timeout=timeout)
+                if oa_match and title_similarity(title, oa_match.get("matched_title") or "") >= similarity_threshold:
+                    match = oa_match
+                    last_err = None
         elif arxiv_id:
             match, last_err = lookup_arxiv_id(arxiv_id, headers=headers, timeout=timeout)
             if not match and title:
@@ -565,11 +806,11 @@ def verify_project(
                     "final_decision": cell(rec, "final_decision"),
                     "claimed_title": "",
                     "claimed_year": cell(rec, "year"),
-                    "claimed_doi": doi,
+                    "claimed_doi": raw_doi,
                     "status": "not_found",
                     "source": None,
                     "title_similarity": 0.0,
-                    "reason": "Record has neither DOI, arXiv ID, OpenReview ID, nor title.",
+                    "reason": "Record has neither DOI, CSTR, arXiv ID, OpenReview ID, nor title.",
                 }
             )
             continue
@@ -584,11 +825,11 @@ def verify_project(
                     "final_decision": cell(rec, "final_decision"),
                     "claimed_title": title,
                     "claimed_year": cell(rec, "year"),
-                    "claimed_doi": doi,
+                    "claimed_doi": raw_doi,
                     "status": "not_found" if is_not_found else "network_error",
                     "source": None,
                     "title_similarity": 0.0,
-                    "reason": "No matching bibliographic record found in Crossref/OpenAlex/arXiv."
+                    "reason": "No matching bibliographic record found in Crossref/OpenAlex/doi.org/CSTR/arXiv."
                     if is_not_found
                     else f"Verification request failed: {last_err}",
                 }
@@ -597,6 +838,7 @@ def verify_project(
     counts = {
         "total": len(results),
         "verified": sum(1 for r in results if r["status"] == "verified"),
+        "handle_resolved_title_unverified": sum(1 for r in results if r["status"] == "handle_resolved_title_unverified"),
         "retracted": sum(1 for r in results if r["status"] == "retracted"),
         "title_mismatch_chimera": sum(1 for r in results if r["status"] == "title_mismatch_chimera"),
         "year_mismatch": sum(1 for r in results if r["status"] == "year_mismatch"),
@@ -641,7 +883,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fail-on-unverified",
         action="store_true",
-        help="Exit non-zero on network_error or year_mismatch as well as retracted/not_found/chimera",
+        help="Exit non-zero on network_error, year_mismatch, or handle_resolved_title_unverified as well as retracted/not_found/chimera",
     )
     args = parser.parse_args(argv)
 
@@ -661,14 +903,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.output
         else project / "citation_verification_report.json"
     )
-    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(report_path, report, project_dir=project if report_path.parent == project else None, caller="verify_citations.py")
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
     summary = report["summary"]
     hard_fail = summary["retracted"] + summary["title_mismatch_chimera"] + summary["not_found"]
     if hard_fail > 0:
         return 1
-    if args.fail_on_unverified and (summary["network_error"] + summary["year_mismatch"] > 0):
+    if args.fail_on_unverified and (
+        summary["network_error"] + summary["year_mismatch"] + summary["handle_resolved_title_unverified"] > 0
+    ):
         return 1
     return 0
 

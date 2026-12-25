@@ -4,9 +4,22 @@ from __future__ import annotations
 
 import json
 import re
+import sys
+from datetime import date
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+try:
+    from atomic_io import atomic_write_json
+except ImportError:  # pragma: no cover
+    from .atomic_io import atomic_write_json
+
 SCHEMA_VERSION = "3.0"
+BUS_SCHEMA_COMPAT = ">=3.0,<4.0"
+DATAPACKAGE_TEMPLATE_PATH = Path(__file__).resolve().parent / "datapackage_v3.json"
 
 CSV_SCHEMAS = {
     "screening.csv": [
@@ -121,6 +134,7 @@ ENUM_SCHEMAS: dict[str, dict[str, set[str]]] = {
             "keyword_search",
             "backward_snowball",
             "forward_snowball",
+            "co_citation",
             "seed_import",
             "manual_seed",
         },
@@ -158,6 +172,11 @@ ARXIV_EXTRACT_RE = re.compile(
 )
 OPENREVIEW_EXTRACT_RE = re.compile(r"openreview\.net/(?:forum|pdf)\?id=([A-Za-z0-9_\-]+)", re.IGNORECASE)
 OPENREVIEW_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{5,40}$")
+CSTR_EXTRACT_RE = re.compile(
+    r"(?:https?://(?:www\.)?cstr\.cn/(?:detail\?identifier=)?|cstr:)(\d{5}\.\d{2}\.[A-Za-z0-9._\-/]+)",
+    re.IGNORECASE,
+)
+CSTR_ID_RE = re.compile(r"^(?:cstr:)?(\d{5}\.\d{2}\.[A-Za-z0-9._\-/]+)$", re.IGNORECASE)
 
 CCF_CATALOG_SOURCE = "CCF Recommended International Academic Conferences and Periodicals Catalog"
 
@@ -212,17 +231,51 @@ def extract_arxiv_and_openreview(doi: str, url: str, existing_arxiv: str = "", e
     return arxiv_id, openreview_id
 
 
+def fold_doi(doi: str) -> str:
+    """Strip doi.org URL prefixes and perform strict ASCII-only case folding."""
+    cleaned = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", (doi or "").strip(), flags=re.IGNORECASE).strip()
+    return "".join(ch.lower() if "A" <= ch <= "Z" else ch for ch in cleaned)
+
+
+def extract_cstr_id(doi: str, url: str = "") -> str:
+    """Extract canonical CSTR PID (without prefix) from doi or source_url without adding CSV columns."""
+    for text in (doi or "", url or ""):
+        raw = text.strip()
+        if not raw:
+            continue
+        m = CSTR_EXTRACT_RE.search(raw)
+        if m:
+            return m.group(1).rstrip(".,;)")
+        if raw.lower().startswith("cstr:"):
+            m2 = CSTR_ID_RE.match(raw)
+            if m2:
+                return m2.group(1).rstrip(".,;)")
+    return ""
+
+
+def write_project_datapackage(project: Path, *, caller: str = "") -> Path:
+    """Emit self-contained Frictionless datapackage.json into the project directory."""
+    target = project / "datapackage.json"
+    if DATAPACKAGE_TEMPLATE_PATH.is_file():
+        payload = json.loads(DATAPACKAGE_TEMPLATE_PATH.read_text(encoding="utf-8"))
+        atomic_write_json(target, payload, project_dir=project, caller=caller or "schema.py")
+    return target
+
+
 def default_ai_disclosure(model_or_agent: str = "", initial_tool: str = "") -> dict[str, object]:
     tools = [initial_tool] if initial_tool else []
     return {
-        "standard": "Cochrane-RAISE / PRISMA-trAIce",
+        "standard": "Cochrane RAISE 2026 / PRISMA-AI",
         "model_or_agent": model_or_agent,
+        "disclosure_date": date.today().isoformat(),
         "assisted_stages": ["search", "screening", "extraction", "synthesis", "drafting"],
+        "scope": "literature search, two-stage screening, structured extraction, synthesis drafting, and deterministic verification",
         "verification_tools_run": tools,
         "human_verification_status": "pending",
+        "retention_policy": "Retain search_log.csv, verification reports, and prompts/outputs for >=5 years.",
         "disclosure_note": (
-            "AI-assisted evidence synthesis; human researcher retains final accountability "
-            "for study eligibility, full-text verification, and synthesis claims."
+            "AI-assisted evidence synthesis aligned with Cochrane RAISE 2026 and emerging PRISMA-AI guidance; "
+            "human researcher retains final accountability for study eligibility, full-text verification, and synthesis claims."
         ),
     }
 
@@ -245,9 +298,11 @@ def record_verification_tool(metadata_path: Path, tool_name: str) -> None:
         if tool_name not in tools:
             tools.append(tool_name)
             disc["verification_tools_run"] = tools
-            metadata_path.write_text(
-                json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
+            atomic_write_json(
+                metadata_path,
+                metadata,
+                project_dir=metadata_path.parent,
+                caller=tool_name,
             )
     except (OSError, UnicodeError, json.JSONDecodeError):
         return

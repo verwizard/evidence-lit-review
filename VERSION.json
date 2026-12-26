@@ -1,0 +1,36 @@
+{
+  "suite_name": "evidence-research-skills",
+  "version": "4.0.0",
+  "bus_schema_version": "3.0",
+  "bus_schema_compat": ">=3.0,<4.0",
+  "description": "Stdlib-only, anti-hallucination academic research skill suite: traceable literature evidence compilation (evidence-lit-review) and falsifiable experiment/proposal architecture with ClaimNov anti-scooping and 48h MVE preregistration (evidence-exp-architect).",
+  "author": "overwizard ma",
+  "github_handle": "verwizard",
+  "license": "MIT",
+  "homepage": "https://github.com/verwizard/evidence-research-skills",
+  "repository": "https://github.com/verwizard/evidence-research-skills",
+  "keywords": [
+    "academic-research",
+    "literature-review",
+    "experiment-design",
+    "domain-generalization",
+    "preregistration",
+    "anti-hallucination",
+    "gbt7714-2025",
+    "cochrane-raise"
+  ],
+  "skills": [
+    {
+      "name": "evidence-lit-review",
+      "path": "skills/evidence-lit-review",
+      "display_name": "Evidence Lit Review",
+      "short_description": "Evidence-traceable targeted literature reviews"
+    },
+    {
+      "name": "evidence-exp-architect",
+      "path": "skills/evidence-exp-architect",
+      "display_name": "Evidence Exp Architect",
+      "short_description": "Evidence-grounded experiment design, anti-scoop check, and 48h MVE preregistration"
+    }
+  ]
+}

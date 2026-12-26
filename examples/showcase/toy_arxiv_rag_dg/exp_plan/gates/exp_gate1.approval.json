@@ -1,0 +1,83 @@
+{
+  "gate_id": "exp_gate1",
+  "status": "approved",
+  "choice": "H01",
+  "reviewer": "human_researcher",
+  "approval_channel": "agent_relayed",
+  "confirm_phrase_sha256": "96ba70131767e02f07b85662429e4ac8a2ea1e3015d5dd4278c4332b3769114d",
+  "prepared_at": "2026-12-25T15:43:47Z",
+  "approved_at": "2026-12-25T15:43:48Z",
+  "elapsed_sec": 25.349,
+  "cooldown_required_sec": 15.0,
+  "constraints": {
+    "gpus": "1xRTX4090-24GB",
+    "max_days": 14,
+    "human_note": "Approve H01 ShiftSoup-BN post-hoc replay MVE on OfficeHome checkpoints"
+  },
+  "bound_artifacts": {
+    "metadata.json": {
+      "sha256": "337b5ca41cc09033e24ad9e6e32204ad588bbb7cda9add25ded14ddd7a39e4b5",
+      "bytes": 1794
+    },
+    "datapackage.json": {
+      "sha256": "d9caf0ebfd1240d1174bd9e1c6e567ab654c8358f9cab4772ac9bead71bc08a8",
+      "bytes": 21033
+    },
+    "screening.csv": {
+      "sha256": "05851c06d7ec48893ce6e6831ee1c789f2c5439f113e6e74b3fa3a513215e601",
+      "bytes": 2116
+    },
+    "evidence_table.csv": {
+      "sha256": "129e5e68ce4a7c45758dd922688b22ded7e6aa6e4bc6974a3ae8364ddfa2dbe9",
+      "bytes": 5053
+    },
+    "reference_map.csv": {
+      "sha256": "f45c2246ca7fcb8cca1e3b6fed38d06985dc9e8384c2f471e76744dc72a6eedf",
+      "bytes": 1380
+    },
+    "claim_registry.csv": {
+      "sha256": "bf0acbd5e92bd4353dfe22ca89df8e90aba3ffd98d880c7569c1a40f1ce291df",
+      "bytes": 1085
+    },
+    "search_log.csv": {
+      "sha256": "ec8bad104eff2a07d587dcd0bdf6f4d909cbfe5d4581b13332053198e7b2f545",
+      "bytes": 387
+    },
+    "comparison_matrix.csv": {
+      "sha256": "3a8d5f9aa1709b7da527d76264eb50230cdba6f1b400732387fa286ccb39a104",
+      "bytes": 999
+    },
+    "conflict_matrix.csv": {
+      "sha256": "d63e49507a6c7c88788bfa3f2dfd6db67dd545b482671a00422a04e7d505dbcc",
+      "bytes": 779
+    },
+    "evidence_matrix_by_route.csv": {
+      "sha256": "2132dc74c8d8c8f89506551f657209fe69055e5f28c53c604003a708c9bd0968",
+      "bytes": 1516
+    },
+    "coverage_audit.csv": {
+      "sha256": "e668783e0fa65c2f191f88be5560b5242ed42852130acc50f78b3258d2b0c5d9",
+      "bytes": 635
+    },
+    "bibliometrics.csv": {
+      "sha256": "b15a2fe64fd2db378ed62d8c6a2b52041478318b19686db5e9345562fbd068fd",
+      "bytes": 695
+    },
+    "exp_plan/human_prior.md": {
+      "sha256": "1c0b5b45857c1b693569e5d27a566a2a34f9f9e0ef671d5f2b9d215cb53e06ab",
+      "bytes": 289
+    },
+    "exp_plan/candidates.json": {
+      "sha256": "4d4fb9d5d80b06405ad8f312d24fa9f90da00d1ab0f4ef4ad77eaeaca64d038d",
+      "bytes": 5498
+    },
+    "exp_plan/novelty_audit.json": {
+      "sha256": "75500641b1236301f99ca7888b6e042ce55deaaacbea0f4808afc513ad860fc5",
+      "bytes": 8904
+    },
+    "exp_plan/gate1_candidates.md": {
+      "sha256": "1d2ccfd7afcef05149ac83210da3875877ce8157f43b2cfc469a051496559da1",
+      "bytes": 3959
+    }
+  }
+}

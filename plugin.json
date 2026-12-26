@@ -1,0 +1,26 @@
+{
+  "$schema": "https://agentplugins.org/schema/1.0.0/plugin.json",
+  "name": "evidence-research-skills",
+  "version": "4.0.0",
+  "description": "Stdlib-only, anti-hallucination academic research skill suite: traceable literature evidence compilation (evidence-lit-review) and falsifiable experiment/proposal architecture with ClaimNov anti-scooping and 48h MVE preregistration (evidence-exp-architect).",
+  "author": {
+    "name": "overwizard ma"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/verwizard/evidence-research-skills",
+  "repository": "https://github.com/verwizard/evidence-research-skills",
+  "keywords": [
+    "academic-research",
+    "literature-review",
+    "experiment-design",
+    "domain-generalization",
+    "preregistration",
+    "anti-hallucination",
+    "gbt7714-2025",
+    "cochrane-raise"
+  ],
+  "skills": [
+    "skills/evidence-lit-review",
+    "skills/evidence-exp-architect"
+  ]
+}

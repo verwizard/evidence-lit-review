@@ -1,0 +1,32 @@
+{
+  "schema_version": "4.0",
+  "bus_schema_version": "3.0",
+  "bus_schema_compat": ">=3.0,<4.0",
+  "upstream_topic": "Source-Only Model Selection and Weight Averaging in Domain Generalization",
+  "upstream_cutoff_date": "2026-12-25",
+  "upstream_keep_count": 4,
+  "mode": "latex-paper",
+  "created_date": "2026-12-25",
+  "ai_assistance_disclosure": {
+    "standard": "Cochrane RAISE 2026 / PRISMA-AI",
+    "model_or_agent": "showcase-fixture-agent",
+    "disclosure_date": "2026-12-25",
+    "assisted_stages": [
+      "hypothesis_generation",
+      "dual_window_novelty_audit",
+      "mve_preregistration",
+      "ablation_planning",
+      "blueprint_drafting"
+    ],
+    "scope": "evidence-anchored hypothesis formulation, ClaimNov dual-window anti-scoop probing, 48h MVE preregistration, and deterministic protocol verification",
+    "verification_tools_run": [
+      "init_exp_plan.py",
+      "novelty_probe.py",
+      "gate.py:prepare",
+      "gate.py:approve:exp_gate1",
+      "exp_plan_lint.py"
+    ],
+    "human_verification_status": "pending",
+    "retention_policy": "Retain exp_plan/ candidates, novelty_audit.json, approval locks, and run logs for >=5 years."
+  }
+}

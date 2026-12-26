@@ -1,0 +1,50 @@
+{
+  "schema_version": "3.0",
+  "name": "toy_arxiv_rag_dg",
+  "topic": "Source-Only Model Selection and Weight Averaging in Domain Generalization",
+  "start_year": 2022,
+  "end_year": 2026,
+  "cutoff_date": "2026-12-25",
+  "final_year_complete": false,
+  "review_type": "targeted evidence review",
+  "search_mode": "targeted",
+  "document_types": [
+    "journal paper",
+    "conference paper"
+  ],
+  "inclusion_criteria": [],
+  "exclusion_criteria": [],
+  "candidate_set_provenance": "",
+  "search_stopping_rule": "",
+  "candidate_count": 5,
+  "keep_count": 4,
+  "exclude_count": 1,
+  "strong_count": 4,
+  "partial_count": 0,
+  "ai_assistance_disclosure": {
+    "standard": "Cochrane RAISE 2026 / PRISMA-AI",
+    "model_or_agent": "showcase-fixture-agent",
+    "disclosure_date": "2026-12-25",
+    "assisted_stages": [
+      "search",
+      "screening",
+      "extraction",
+      "synthesis",
+      "drafting"
+    ],
+    "scope": "literature search, two-stage screening, structured extraction, synthesis drafting, and deterministic verification",
+    "verification_tools_run": [
+      "init_review_project.py",
+      "verify_numeric_grounding.py",
+      "sync_derived.py",
+      "review_lint.py"
+    ],
+    "human_verification_status": "pending",
+    "retention_policy": "Retain search_log.csv, verification reports, and prompts/outputs for >=5 years.",
+    "disclosure_note": "AI-assisted evidence synthesis aligned with Cochrane RAISE 2026 and emerging PRISMA-AI guidance; human researcher retains final accountability for study eligibility, full-text verification, and synthesis claims."
+  },
+  "notes": [
+    "Complete criteria, provenance, and counts as the review progresses.",
+    "Bibliometric indicators are contextual annotations with source and date, not hard inclusion gates."
+  ]
+}

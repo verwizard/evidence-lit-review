@@ -1,0 +1,129 @@
+[
+  {
+    "id": "Wortsman2022ModelSoups",
+    "type": "paper-conference",
+    "title": "Model soups: averaging weights of multiple fine-tuned models improves accuracy without increasing inference time",
+    "author": [
+      {
+        "given": "Mitchell",
+        "family": "Wortsman"
+      },
+      {
+        "given": "Gabriel",
+        "family": "Ilharco"
+      },
+      {
+        "given": "Samir Yitzhak",
+        "family": "Gadre"
+      },
+      {
+        "given": "Ludwig",
+        "family": "Schmidt"
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2022
+        ]
+      ]
+    },
+    "container-title": "International Conference on Machine Learning",
+    "URL": "https://arxiv.org/abs/2203.05482"
+  },
+  {
+    "id": "Rame2022DiWA",
+    "type": "paper-conference",
+    "title": "Diverse Weight Averaging for Out-Of-Distribution Generalization",
+    "author": [
+      {
+        "given": "Alexandre",
+        "family": "Rame"
+      },
+      {
+        "given": "Matthieu",
+        "family": "Kirchmeyer"
+      },
+      {
+        "given": "Thibaud",
+        "family": "Rahier"
+      },
+      {
+        "given": "Matthieu",
+        "family": "Cord"
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2022
+        ]
+      ]
+    },
+    "container-title": "Neural Information Processing Systems",
+    "DOI": "10.52202/068431-0786",
+    "URL": "https://arxiv.org/abs/2205.09739"
+  },
+  {
+    "id": "Efthymiadis2025ShiftVal",
+    "type": "paper-conference",
+    "title": "Crafting Distribution Shifts for Validation and Training in Single Source Domain Generalization",
+    "author": [
+      {
+        "given": "Nikos",
+        "family": "Efthymiadis"
+      },
+      {
+        "given": "Giorgos",
+        "family": "Tolias"
+      },
+      {
+        "given": "Ondrej",
+        "family": "Chum"
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2025
+        ]
+      ]
+    },
+    "container-title": "IEEE Winter Conference on Applications of Computer Vision",
+    "DOI": "10.1109/wacv61041.2025.00190",
+    "URL": "https://arxiv.org/abs/2409.19774"
+  },
+  {
+    "id": "Liu2026ReliabilitySelect",
+    "type": "article",
+    "title": "Reliability-Aware Checkpoint Selection for Domain Generalization",
+    "author": [
+      {
+        "given": "Jinshi",
+        "family": "Liu"
+      },
+      {
+        "given": "Jiahao",
+        "family": "Li"
+      },
+      {
+        "given": "Pan",
+        "family": "Liu"
+      },
+      {
+        "given": "Tao",
+        "family": "Tan"
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2026
+        ]
+      ]
+    },
+    "container-title": "arXiv",
+    "DOI": "10.48550/arXiv.2609.39934",
+    "URL": "https://arxiv.org/abs/2609.39934"
+  }
+]

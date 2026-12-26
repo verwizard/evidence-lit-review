@@ -23,5 +23,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Run script and skill-spec unit tests
-        run: python -m unittest discover -s tests -v
+      - name: Verify pure-text _vendor zero drift
+        run: python tools/vendor_sync.py --check
+
+      - name: Verify dual manifests and version sync
+        run: python tools/sync_manifests.py --check
+
+      - name: Run suite unit, contract, and mutation tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Run blank-context strict audit on public offline showcase
+        run: python -I tools/audit_gate.py examples/showcase/toy_arxiv_rag_dg --target all --strict

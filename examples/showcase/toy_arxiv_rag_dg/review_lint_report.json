@@ -1,0 +1,21 @@
+{
+  "project_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-lit-review\\examples\\showcase\\toy_arxiv_rag_dg",
+  "audit_mode": "standard",
+  "status": "pass",
+  "summary": {
+    "errors": 0,
+    "warnings": 0
+  },
+  "checks": {
+    "screening_rows": 5,
+    "evidence_rows": 4,
+    "reference_rows": 4,
+    "claim_rows": 2,
+    "route_rows": 2,
+    "conflict_rows": 1,
+    "coverage_audit_rows": 11,
+    "required_files": 11,
+    "datapackage_present": true
+  },
+  "issues": []
+}

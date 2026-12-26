@@ -1,8 +1,23 @@
 # Changelog
 
-All notable changes to `evidence-lit-review` (formerly `lit-review-v2`) will be documented in this file.
+All notable changes to `evidence-research-skills` (evolved from `evidence-lit-review` / `lit-review-v2`) will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [4.0.0] - 2026-12-25
+
+### Added
+- **Multi-skill Monorepo architecture (`packages/evidence_core/`, `tools/`, `skills/*`)**: Extracted shared 100% Python stdlib primitives (`atomic_io.py`, `bus_schema.py`, `datapackage_v3.json`, `gate_lock.py`, `gbt7714.py`, `scholarly_api.py`) into `packages/evidence_core/` with pure-text LF-normalized vendoring into `skills/*/scripts/_vendor/evidence_core/` via `tools/vendor_sync.py` (preserving 100% standalone single-skill self-containment under `python -I`), single-source manifest generation (`VERSION.json` -> root Agent Plugins 1.0 `plugin.json` + `.claude-plugin/{plugin,marketplace}.json`) via `tools/sync_manifests.py`, and blank-context cross-skill auditing via `tools/audit_gate.py`.
+- **First downstream skill `skills/evidence-exp-architect` (Direction C)**:
+  - `scripts/init_exp_plan.py`: Read-only `v3.x` upstream bus compatibility check and `exp_plan/` scaffolding (`exp_metadata.json`, `human_prior.md`, `candidates.json`, 12-column `ablation_matrix.csv`, `gates/`).
+  - `scripts/novelty_probe.py`: `ClaimNov` typed-claim decomposition (`Problem`, `Methodology`, `Resource`, `Result`) + dual-window anti-scoop retrieval (`0–6` months on arXiv & OpenReview; `6–24` months on OpenAlex with Crossref fallback), upstream corpus deduplication, and 4-axis Level 1–5 collision scoring (`exp_plan/novelty_audit.json`).
+  - `scripts/gate.py` (`packages/evidence_core/gate_lock.py`): Cryptographic HITL state lock enforcing `>= 15s` cross-turn cooldown, researcher-chosen non-generic `--confirm-phrase` + concrete GPU/day/rationale bounds (or `--strict-tty` terminal mode), and zero-TOCTOU in-memory `SHA-256` verification over all 10 upstream CSV tables and stage inputs (`exp_gate1.approval.json`, `exp_gate2.approval.json`).
+  - `scripts/bind_exp_logs.py`: Anti-`FABSCORE` deterministic log-to-table binder linking actual JSON/CSV run receipts by 64-hex `SHA-256` into `ablation_matrix.csv` and rendering Markdown/LaTeX tables (`--verify-only` supported).
+  - `scripts/exp_plan_lint.py`: Seven-gate Fail-Closed deterministic linter supporting `--mode auto|latex-paper|zh-thesis|both`, `--strict`, and read-only `--blind-audit`.
+- **Open-source governance, ADRs & offline public showcase**: Added `< 2 KB` `AGENTS.md` (`CLAUDE.md`), `CITATION.cff`, `Issue-First` `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, `docs/adr/0001..0010-*.md`, `evals/evidence-exp-architect/evals.json`, and `< 150 KB` self-contained public arXiv showcase `examples/showcase/toy_arxiv_rag_dg/`.
+
+### Changed
+- **Repository layout relocation**: Moved upstream `evidence-lit-review` into `skills/evidence-lit-review/` and `evals/evidence-lit-review/evals.json` while keeping the `v3.0` 10-table project directory schema 100% unchanged and backward-compatible with all `v3.0`–`v3.3.1` projects.
 
 ## [3.3.1] - 2026-12-25
 

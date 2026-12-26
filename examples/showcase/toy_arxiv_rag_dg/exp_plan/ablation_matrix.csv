@@ -1,0 +1,6 @@
+﻿ablation_id,component_or_factor,variant_name,hypothesis_tested,held_constant,primary_metric,expected_direction,log_source_path,log_sha256,observed_value,human_closed,notes
+AB01,Baseline single model,Vanilla Source-Acc,Baseline in-domain selection,Same 12-checkpoint pool,OfficeHome OOD Acc / ECE,reference,,,,true,Baseline [3]
+AB02,Disjoint shift single model,Single VA+TCV,Effect of shift-crafted selection alone,Same 12-checkpoint pool & TCV folds,OfficeHome OOD Acc / ECE,+Acc over AB01,,,,true,Comparator [3]
+AB03,Uniform averaging + BN refresh,Uniform SWAD+BN,Effect of non-selective averaging with BN refresh,Same 12-checkpoint pool & 1024 BN samples,OfficeHome OOD Acc / ECE,+Acc & -ECE over AB01,,,,true,Comparator [4]
+AB04,BN refresh removal,ShiftSoup-NoBN,Necessity of source BN recalibration,Same greedy ingredients without BN refresh,OfficeHome OOD Acc / ECE,sharp collapse without BN refresh,,,,true,Control [4]
+AB05,Full ShiftSoup-BN (H01),ShiftSoup-BN,Synergy of disjoint VA+TCV greedy filtering + source BN refresh,"Same 12-checkpoint pool, TCV folds, and 1024 BN samples",OfficeHome OOD Acc / ECE,Best OOD Acc & calibrated ECE,,,,true,Locked H01

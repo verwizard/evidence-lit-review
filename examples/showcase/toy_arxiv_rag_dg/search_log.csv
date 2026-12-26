@@ -1,0 +1,2 @@
+﻿search_id,search_mode,search_method,source,query_or_seed,search_date,start_year,end_year,filters,hit_count,records_exported_or_added,stopping_rule_note,notes
+Q01,targeted,keyword_search,arXiv + OpenAlex,domain generalization weight averaging model selection,2026-12-25,2022,2026,peer-reviewed + arXiv,25,R01-R05,Top 5 canonical public arXiv seeds for offline showcase,Records R01-R05

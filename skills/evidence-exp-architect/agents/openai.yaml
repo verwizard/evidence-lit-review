@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evidence Exp Architect"
+  short_description: "Evidence-grounded experiment design, anti-scoop check, and 48h MVE preregistration"
+  default_prompt: "Use $evidence-exp-architect on my verified literature review directory: externalize my domain intuition and compute constraints first, generate orthogonal evidence-anchored hypotheses, run dual-window ClaimNov anti-scoop checks, pause at Gate 1 for my confirmation phrase, and then compile the 48h MVE preregistration, ablation matrix, and experiment blueprint passing exp_plan_lint --strict."

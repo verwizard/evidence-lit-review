@@ -1,0 +1,85 @@
+{
+  "project_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-lit-review\\examples\\showcase\\toy_arxiv_rag_dg",
+  "cache_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-lit-review\\examples\\showcase\\toy_arxiv_rag_dg\\_fulltext_cache",
+  "status": "pass",
+  "summary": {
+    "records_targeted": 4,
+    "records_with_cache": 4,
+    "records_skipped_no_cache": 0,
+    "total_numbers_checked": 80,
+    "grounded": 80,
+    "grounded_rate": 1.0,
+    "grounded_by_tier": {
+      "exact": 80,
+      "scaled_percent": 0,
+      "rounded": 0,
+      "derived_delta_or_ratio": 0
+    },
+    "ungrounded": 0,
+    "ungrounded_by_surface": {
+      "evidence_table.csv": 0,
+      "claim_registry.csv": 0,
+      "review_draft.md": 0
+    },
+    "surface_totals": {
+      "evidence_table.csv": {
+        "checked": 50,
+        "grounded": 50,
+        "ungrounded": 0
+      },
+      "claim_registry.csv": {
+        "checked": 12,
+        "grounded": 12,
+        "ungrounded": 0
+      },
+      "review_draft.md": {
+        "checked": 18,
+        "grounded": 18,
+        "ungrounded": 0
+      }
+    }
+  },
+  "records": [
+    {
+      "record_id": "R01",
+      "status": "indexed",
+      "cache_file": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-lit-review\\examples\\showcase\\toy_arxiv_rag_dg\\_fulltext_cache\\R01.full.md",
+      "source_mode": "arxiv_html",
+      "indexed_numbers": 4,
+      "checked": 8,
+      "grounded": 8,
+      "ungrounded": 0
+    },
+    {
+      "record_id": "R02",
+      "status": "indexed",
+      "cache_file": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-lit-review\\examples\\showcase\\toy_arxiv_rag_dg\\_fulltext_cache\\R02.full.md",
+      "source_mode": "arxiv_html",
+      "indexed_numbers": 3,
+      "checked": 9,
+      "grounded": 9,
+      "ungrounded": 0
+    },
+    {
+      "record_id": "R03",
+      "status": "indexed",
+      "cache_file": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-lit-review\\examples\\showcase\\toy_arxiv_rag_dg\\_fulltext_cache\\R03.full.md",
+      "source_mode": "arxiv_html",
+      "indexed_numbers": 7,
+      "checked": 16,
+      "grounded": 16,
+      "ungrounded": 0
+    },
+    {
+      "record_id": "R04",
+      "status": "indexed",
+      "cache_file": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-lit-review\\examples\\showcase\\toy_arxiv_rag_dg\\_fulltext_cache\\R04.full.md",
+      "source_mode": "arxiv_html",
+      "indexed_numbers": 9,
+      "checked": 17,
+      "grounded": 17,
+      "ungrounded": 0
+    }
+  ],
+  "ungrounded_findings": []
+}

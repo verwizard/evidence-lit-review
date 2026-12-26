@@ -1,0 +1,261 @@
+{
+  "project_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-lit-review\\examples\\showcase\\toy_arxiv_rag_dg",
+  "protocol": "ClaimNov-v1 + Dual-Window Scoop-Check",
+  "cutoff_date": "2026-12-25",
+  "windows": {
+    "recent_0_6m": {
+      "start": "2026-06-28",
+      "end": "2026-12-25",
+      "targets": [
+        "arXiv",
+        "OpenReview"
+      ]
+    },
+    "broad_6_24m": {
+      "start": "2025-01-04",
+      "end": "2026-06-27",
+      "targets": [
+        "OpenAlex",
+        "Crossref"
+      ]
+    }
+  },
+  "candidates_audited": 3,
+  "warnings": [],
+  "candidates": [
+    {
+      "candidate_id": "H01",
+      "title": "Disjoint Shift-Validated Greedy Soup with Source BN Recalibration (ShiftSoup-BN)",
+      "orthogonality_level": "L1_selection_or_diagnostic",
+      "claimnov_novelty_score": 1.0,
+      "worst_external_collision_level": 5,
+      "pivot_required": false,
+      "differentiation_note": "",
+      "claims": [
+        {
+          "claim_id": "H01-C1",
+          "dimension": "Methodology",
+          "importance": 1.0,
+          "statement": "Disjoint shift-crafted validation guiding greedy weight soup selection with post-merge source BatchNorm recalibration.",
+          "queries_run": [
+            "greedy model soup shift validation batchnorm recalibration"
+          ],
+          "recent_window_sources": [
+            "OpenReview(fixture)",
+            "arXiv(fixture)"
+          ],
+          "broad_window_sources": [
+            "OpenAlex(fixture)"
+          ],
+          "total_unique_hits": 2,
+          "external_new_hits": 1,
+          "matched_hits": [
+            {
+              "window": "broad_6_24m",
+              "origin_source": "OpenAlex",
+              "title": "Crafting Distribution Shifts for Validation and Training in Single Source Domain Generalization",
+              "authors": "Nikos Efthymiadis",
+              "year": "2025",
+              "published_date": "2025-01-15",
+              "venue": "WACV",
+              "doi": "10.1109/wacv61041.2025.00190",
+              "arxiv_id": "",
+              "openreview_id": "",
+              "source_url": "",
+              "in_upstream_corpus": true,
+              "axis_overlap": {
+                "problem": 0.375,
+                "mechanism": 0.357,
+                "insight": 0.2,
+                "domain": 0.625
+              },
+              "entailment_level_1_to_5": 2,
+              "entailment_score": 0.25,
+              "collision_level_1_to_5": 4
+            },
+            {
+              "window": "recent_0_6m",
+              "origin_source": "arXiv",
+              "title": "Orthogonal Adapter Merging for Vision Models",
+              "authors": "C. Lee",
+              "year": "2026",
+              "published_date": "2026-10-01",
+              "venue": "arXiv",
+              "doi": "",
+              "arxiv_id": "2610.00001",
+              "openreview_id": "",
+              "source_url": "",
+              "in_upstream_corpus": false,
+              "axis_overlap": {
+                "problem": 0.0,
+                "mechanism": 0.0,
+                "insight": 0.0,
+                "domain": 0.0
+              },
+              "entailment_level_1_to_5": 1,
+              "entailment_score": 0.0,
+              "collision_level_1_to_5": 5
+            }
+          ],
+          "discounted_coverage_a_c": 0.0
+        }
+      ]
+    },
+    {
+      "candidate_id": "H02",
+      "title": "Shared-Head Cosine-Barrier Warmup for Multi-Run Mode Connectivity",
+      "orthogonality_level": "L2_training_or_objective",
+      "claimnov_novelty_score": 1.0,
+      "worst_external_collision_level": 5,
+      "pivot_required": false,
+      "differentiation_note": "",
+      "claims": [
+        {
+          "claim_id": "H02-C1",
+          "dimension": "Methodology",
+          "importance": 0.8,
+          "statement": "Warmup head-freezing curriculum preserving linear mode connectivity under aggressive augmentation.",
+          "queries_run": [
+            "linear mode connectivity head freezing warmup domain generalization"
+          ],
+          "recent_window_sources": [
+            "OpenReview(fixture)",
+            "arXiv(fixture)"
+          ],
+          "broad_window_sources": [
+            "OpenAlex(fixture)"
+          ],
+          "total_unique_hits": 2,
+          "external_new_hits": 1,
+          "matched_hits": [
+            {
+              "window": "recent_0_6m",
+              "origin_source": "arXiv",
+              "title": "Orthogonal Adapter Merging for Vision Models",
+              "authors": "C. Lee",
+              "year": "2026",
+              "published_date": "2026-10-01",
+              "venue": "arXiv",
+              "doi": "",
+              "arxiv_id": "2610.00001",
+              "openreview_id": "",
+              "source_url": "",
+              "in_upstream_corpus": false,
+              "axis_overlap": {
+                "problem": 0.0,
+                "mechanism": 0.0,
+                "insight": 0.0,
+                "domain": 0.0
+              },
+              "entailment_level_1_to_5": 1,
+              "entailment_score": 0.0,
+              "collision_level_1_to_5": 5
+            },
+            {
+              "window": "broad_6_24m",
+              "origin_source": "OpenAlex",
+              "title": "Crafting Distribution Shifts for Validation and Training in Single Source Domain Generalization",
+              "authors": "Nikos Efthymiadis",
+              "year": "2025",
+              "published_date": "2025-01-15",
+              "venue": "WACV",
+              "doi": "10.1109/wacv61041.2025.00190",
+              "arxiv_id": "",
+              "openreview_id": "",
+              "source_url": "",
+              "in_upstream_corpus": true,
+              "axis_overlap": {
+                "problem": 0.0,
+                "mechanism": 0.0,
+                "insight": 0.0,
+                "domain": 0.0
+              },
+              "entailment_level_1_to_5": 1,
+              "entailment_score": 0.0,
+              "collision_level_1_to_5": 5
+            }
+          ],
+          "discounted_coverage_a_c": 0.0
+        }
+      ]
+    },
+    {
+      "candidate_id": "H03",
+      "title": "Post-Soup Temperature Scaling on Disjoint Shift-Crafted Validation",
+      "orthogonality_level": "L3_representation_or_solver",
+      "claimnov_novelty_score": 1.0,
+      "worst_external_collision_level": 5,
+      "pivot_required": false,
+      "differentiation_note": "",
+      "claims": [
+        {
+          "claim_id": "H03-C1",
+          "dimension": "Result",
+          "importance": 0.7,
+          "statement": "Post-soup temperature scaling on disjoint synthetic shifts improves OOD ECE without accuracy loss.",
+          "queries_run": [
+            "model soup temperature scaling synthetic shift calibration"
+          ],
+          "recent_window_sources": [
+            "OpenReview(fixture)",
+            "arXiv(fixture)"
+          ],
+          "broad_window_sources": [
+            "OpenAlex(fixture)"
+          ],
+          "total_unique_hits": 2,
+          "external_new_hits": 1,
+          "matched_hits": [
+            {
+              "window": "broad_6_24m",
+              "origin_source": "OpenAlex",
+              "title": "Crafting Distribution Shifts for Validation and Training in Single Source Domain Generalization",
+              "authors": "Nikos Efthymiadis",
+              "year": "2025",
+              "published_date": "2025-01-15",
+              "venue": "WACV",
+              "doi": "10.1109/wacv61041.2025.00190",
+              "arxiv_id": "",
+              "openreview_id": "",
+              "source_url": "",
+              "in_upstream_corpus": true,
+              "axis_overlap": {
+                "problem": 0.375,
+                "mechanism": 0.222,
+                "insight": 0.2,
+                "domain": 0.625
+              },
+              "entailment_level_1_to_5": 2,
+              "entailment_score": 0.25,
+              "collision_level_1_to_5": 4
+            },
+            {
+              "window": "recent_0_6m",
+              "origin_source": "arXiv",
+              "title": "Orthogonal Adapter Merging for Vision Models",
+              "authors": "C. Lee",
+              "year": "2026",
+              "published_date": "2026-10-01",
+              "venue": "arXiv",
+              "doi": "",
+              "arxiv_id": "2610.00001",
+              "openreview_id": "",
+              "source_url": "",
+              "in_upstream_corpus": false,
+              "axis_overlap": {
+                "problem": 0.0,
+                "mechanism": 0.0,
+                "insight": 0.0,
+                "domain": 0.0
+              },
+              "entailment_level_1_to_5": 1,
+              "entailment_score": 0.0,
+              "collision_level_1_to_5": 5
+            }
+          ],
+          "discounted_coverage_a_c": 0.0
+        }
+      ]
+    }
+  ]
+}

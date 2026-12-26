@@ -1,0 +1,913 @@
+{
+  "profile": "data-package",
+  "name": "evidence-lit-review-bus",
+  "title": "Evidence Lit Review v3.0 File-System Evidence Bus",
+  "bus_schema_version": "3.0",
+  "bus_schema_compat": ">=3.0,<4.0",
+  "encoding": "utf-8-sig",
+  "resources": [
+    {
+      "name": "screening",
+      "path": "screening.csv",
+      "profile": "tabular-data-resource",
+      "schema": {
+        "primaryKey": "record_id",
+        "fields": [
+          {
+            "name": "record_id",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "study_id",
+            "type": "string"
+          },
+          {
+            "name": "title",
+            "type": "string"
+          },
+          {
+            "name": "authors",
+            "type": "string"
+          },
+          {
+            "name": "year",
+            "type": "string"
+          },
+          {
+            "name": "venue",
+            "type": "string"
+          },
+          {
+            "name": "document_type",
+            "type": "string"
+          },
+          {
+            "name": "doi",
+            "type": "string"
+          },
+          {
+            "name": "arxiv_id",
+            "type": "string"
+          },
+          {
+            "name": "openreview_id",
+            "type": "string"
+          },
+          {
+            "name": "source_url",
+            "type": "string"
+          },
+          {
+            "name": "candidate_source",
+            "type": "string"
+          },
+          {
+            "name": "retrieval_date",
+            "type": "string"
+          },
+          {
+            "name": "version_relation",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "conference_precursor",
+                "duplicate",
+                "extended_journal_version",
+                "independent",
+                "preprint_of_published",
+                "primary_version"
+              ]
+            }
+          },
+          {
+            "name": "pass_a_decision",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "exclude",
+                "keep"
+              ]
+            }
+          },
+          {
+            "name": "pass_a_reason",
+            "type": "string"
+          },
+          {
+            "name": "pass_b_decision",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "exclude",
+                "keep",
+                "not_applicable"
+              ]
+            }
+          },
+          {
+            "name": "screening_reason",
+            "type": "string"
+          },
+          {
+            "name": "full_text_status",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "abstract_only",
+                "full_text",
+                "metadata_only",
+                "not_checked",
+                "partial_text"
+              ]
+            }
+          },
+          {
+            "name": "final_decision",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "exclude",
+                "keep"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "evidence_table",
+      "path": "evidence_table.csv",
+      "profile": "tabular-data-resource",
+      "schema": {
+        "primaryKey": "record_id",
+        "foreignKeys": [
+          {
+            "fields": "record_id",
+            "reference": {
+              "resource": "screening",
+              "fields": "record_id"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "name": "record_id",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "ref_no",
+            "type": "string"
+          },
+          {
+            "name": "cite_key",
+            "type": "string"
+          },
+          {
+            "name": "technical_route",
+            "type": "string"
+          },
+          {
+            "name": "research_question",
+            "type": "string"
+          },
+          {
+            "name": "study_type",
+            "type": "string"
+          },
+          {
+            "name": "datasets",
+            "type": "string"
+          },
+          {
+            "name": "method",
+            "type": "string"
+          },
+          {
+            "name": "comparators",
+            "type": "string"
+          },
+          {
+            "name": "outcomes",
+            "type": "string"
+          },
+          {
+            "name": "key_findings",
+            "type": "string"
+          },
+          {
+            "name": "limitations",
+            "type": "string"
+          },
+          {
+            "name": "review_relevance",
+            "type": "string"
+          },
+          {
+            "name": "evidence_strength",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "partial",
+                "strong"
+              ]
+            }
+          },
+          {
+            "name": "evidence_direction",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "contradictory",
+                "inconclusive",
+                "mixed",
+                "neutral",
+                "supportive"
+              ]
+            }
+          },
+          {
+            "name": "evidence_checked",
+            "type": "string"
+          },
+          {
+            "name": "evidence_locator",
+            "type": "string"
+          },
+          {
+            "name": "methodological_quality",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "high",
+                "low",
+                "moderate",
+                "unclear"
+              ]
+            }
+          },
+          {
+            "name": "quality_flags",
+            "type": "string"
+          },
+          {
+            "name": "comparison_validity",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "comparable",
+                "not_comparable",
+                "partially_comparable"
+              ]
+            }
+          },
+          {
+            "name": "citable_claim",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "reference_map",
+      "path": "reference_map.csv",
+      "profile": "tabular-data-resource",
+      "schema": {
+        "primaryKey": "record_id",
+        "foreignKeys": [
+          {
+            "fields": "record_id",
+            "reference": {
+              "resource": "screening",
+              "fields": "record_id"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "name": "ref_no",
+            "type": "string"
+          },
+          {
+            "name": "record_id",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "study_id",
+            "type": "string"
+          },
+          {
+            "name": "cite_key",
+            "type": "string"
+          },
+          {
+            "name": "title",
+            "type": "string"
+          },
+          {
+            "name": "authors",
+            "type": "string"
+          },
+          {
+            "name": "year",
+            "type": "string"
+          },
+          {
+            "name": "venue",
+            "type": "string"
+          },
+          {
+            "name": "doi",
+            "type": "string"
+          },
+          {
+            "name": "arxiv_id",
+            "type": "string"
+          },
+          {
+            "name": "openreview_id",
+            "type": "string"
+          },
+          {
+            "name": "version_relation",
+            "type": "string"
+          },
+          {
+            "name": "evidence_strength",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "partial",
+                "strong"
+              ]
+            }
+          },
+          {
+            "name": "methodological_quality",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "high",
+                "low",
+                "moderate",
+                "unclear"
+              ]
+            }
+          },
+          {
+            "name": "source_url",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "claim_registry",
+      "path": "claim_registry.csv",
+      "profile": "tabular-data-resource",
+      "schema": {
+        "primaryKey": "claim_id",
+        "fields": [
+          {
+            "name": "claim_id",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "claim_type",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "boundary",
+                "comparison",
+                "conflict",
+                "coverage",
+                "limitation",
+                "methodological",
+                "other",
+                "route",
+                "safety"
+              ]
+            }
+          },
+          {
+            "name": "claim",
+            "type": "string"
+          },
+          {
+            "name": "supporting_refs",
+            "type": "string"
+          },
+          {
+            "name": "contradicting_refs",
+            "type": "string"
+          },
+          {
+            "name": "boundary_conditions",
+            "type": "string"
+          },
+          {
+            "name": "confidence",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "high",
+                "low",
+                "moderate"
+              ]
+            }
+          },
+          {
+            "name": "partial_dependency",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "high",
+                "low",
+                "medium",
+                "none"
+              ]
+            }
+          },
+          {
+            "name": "sensitivity_without_partial",
+            "type": "string"
+          },
+          {
+            "name": "evidence_locators",
+            "type": "string"
+          },
+          {
+            "name": "draft_section",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "search_log",
+      "path": "search_log.csv",
+      "profile": "tabular-data-resource",
+      "schema": {
+        "primaryKey": "search_id",
+        "fields": [
+          {
+            "name": "search_id",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "search_mode",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "systematic",
+                "targeted"
+              ]
+            }
+          },
+          {
+            "name": "search_method",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "backward_snowball",
+                "co_citation",
+                "forward_snowball",
+                "keyword_search",
+                "manual_seed",
+                "seed_import"
+              ]
+            }
+          },
+          {
+            "name": "source",
+            "type": "string"
+          },
+          {
+            "name": "query_or_seed",
+            "type": "string"
+          },
+          {
+            "name": "search_date",
+            "type": "string"
+          },
+          {
+            "name": "start_year",
+            "type": "string"
+          },
+          {
+            "name": "end_year",
+            "type": "string"
+          },
+          {
+            "name": "filters",
+            "type": "string"
+          },
+          {
+            "name": "hit_count",
+            "type": "string"
+          },
+          {
+            "name": "records_exported_or_added",
+            "type": "string"
+          },
+          {
+            "name": "stopping_rule_note",
+            "type": "string"
+          },
+          {
+            "name": "notes",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "comparison_matrix",
+      "path": "comparison_matrix.csv",
+      "profile": "tabular-data-resource",
+      "schema": {
+        "primaryKey": "comparison_id",
+        "fields": [
+          {
+            "name": "comparison_id",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "ref_a",
+            "type": "string"
+          },
+          {
+            "name": "ref_b",
+            "type": "string"
+          },
+          {
+            "name": "target_outcome",
+            "type": "string"
+          },
+          {
+            "name": "dataset",
+            "type": "string"
+          },
+          {
+            "name": "split_or_design",
+            "type": "string"
+          },
+          {
+            "name": "metric",
+            "type": "string"
+          },
+          {
+            "name": "protocol_or_regime",
+            "type": "string"
+          },
+          {
+            "name": "extra_data_comparable",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "no",
+                "not_applicable",
+                "partially",
+                "unclear",
+                "yes"
+              ]
+            }
+          },
+          {
+            "name": "model_scale_comparable",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "no",
+                "not_applicable",
+                "partially",
+                "unclear",
+                "yes"
+              ]
+            }
+          },
+          {
+            "name": "comparison_validity",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "comparable",
+                "not_comparable",
+                "partially_comparable"
+              ]
+            }
+          },
+          {
+            "name": "reason",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "conflict_matrix",
+      "path": "conflict_matrix.csv",
+      "profile": "tabular-data-resource",
+      "schema": {
+        "primaryKey": "conflict_id",
+        "fields": [
+          {
+            "name": "conflict_id",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "question",
+            "type": "string"
+          },
+          {
+            "name": "evidence_for",
+            "type": "string"
+          },
+          {
+            "name": "evidence_against_or_boundary",
+            "type": "string"
+          },
+          {
+            "name": "comparison_validity",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "comparable",
+                "not_comparable",
+                "partially_comparable"
+              ]
+            }
+          },
+          {
+            "name": "likely_heterogeneity",
+            "type": "string"
+          },
+          {
+            "name": "synthesis",
+            "type": "string"
+          },
+          {
+            "name": "confidence",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "high",
+                "low",
+                "moderate"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "evidence_matrix_by_route",
+      "path": "evidence_matrix_by_route.csv",
+      "profile": "tabular-data-resource",
+      "schema": {
+        "primaryKey": "route_id",
+        "fields": [
+          {
+            "name": "route_id",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "technical_route",
+            "type": "string"
+          },
+          {
+            "name": "included_refs",
+            "type": "string"
+          },
+          {
+            "name": "shared_technical_idea",
+            "type": "string"
+          },
+          {
+            "name": "synthesized_evidence",
+            "type": "string"
+          },
+          {
+            "name": "main_metrics",
+            "type": "string"
+          },
+          {
+            "name": "advantages",
+            "type": "string"
+          },
+          {
+            "name": "limitations",
+            "type": "string"
+          },
+          {
+            "name": "applicability_boundary",
+            "type": "string"
+          },
+          {
+            "name": "main_heterogeneity",
+            "type": "string"
+          },
+          {
+            "name": "confidence",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "high",
+                "low",
+                "moderate"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "coverage_audit",
+      "path": "coverage_audit.csv",
+      "profile": "tabular-data-resource",
+      "schema": {
+        "primaryKey": [
+          "dimension",
+          "value"
+        ],
+        "fields": [
+          {
+            "name": "dimension",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "value",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "n_records",
+            "type": "integer"
+          },
+          {
+            "name": "n_keep",
+            "type": "integer"
+          },
+          {
+            "name": "n_strong",
+            "type": "integer"
+          },
+          {
+            "name": "n_partial",
+            "type": "integer"
+          },
+          {
+            "name": "share_keep",
+            "type": "number"
+          },
+          {
+            "name": "flag",
+            "type": "string"
+          },
+          {
+            "name": "notes",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bibliometrics",
+      "path": "bibliometrics.csv",
+      "profile": "tabular-data-resource",
+      "optional": true,
+      "schema": {
+        "primaryKey": "record_id",
+        "foreignKeys": [
+          {
+            "fields": "record_id",
+            "reference": {
+              "resource": "screening",
+              "fields": "record_id"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "name": "record_id",
+            "type": "string",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "ref_no",
+            "type": "string"
+          },
+          {
+            "name": "venue",
+            "type": "string"
+          },
+          {
+            "name": "venue_type",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "book_chapter",
+                "conference",
+                "conference/workshop",
+                "journal",
+                "other",
+                "preprint",
+                "workshop"
+              ]
+            }
+          },
+          {
+            "name": "journal_impact_factor",
+            "type": "string"
+          },
+          {
+            "name": "impact_factor_year",
+            "type": "string"
+          },
+          {
+            "name": "impact_factor_source",
+            "type": "string"
+          },
+          {
+            "name": "cas_quartile",
+            "type": "string"
+          },
+          {
+            "name": "cas_quartile_year",
+            "type": "string"
+          },
+          {
+            "name": "cas_quartile_source",
+            "type": "string"
+          },
+          {
+            "name": "conference_tier",
+            "type": "string"
+          },
+          {
+            "name": "conference_tier_source",
+            "type": "string"
+          },
+          {
+            "name": "citation_count",
+            "type": "string"
+          },
+          {
+            "name": "citation_source",
+            "type": "string"
+          },
+          {
+            "name": "citation_as_of",
+            "type": "string"
+          },
+          {
+            "name": "bibliometric_status",
+            "type": "string",
+            "constraints": {
+              "enum": [
+                "not_applicable",
+                "not_verified",
+                "partial",
+                "verified"
+              ]
+            }
+          },
+          {
+            "name": "notes",
+            "type": "string"
+          }
+        ]
+      }
+    }
+  ]
+}

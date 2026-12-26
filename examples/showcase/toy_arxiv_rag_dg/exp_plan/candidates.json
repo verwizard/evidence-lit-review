@@ -1,0 +1,140 @@
+[
+  {
+    "candidate_id": "H01",
+    "title": "Disjoint Shift-Validated Greedy Soup with Source BN Recalibration (ShiftSoup-BN)",
+    "orthogonality_level": "L1_selection_or_diagnostic",
+    "new_mechanism_class": "diagnostic_or_selection_criterion",
+    "target_gap_ids": [
+      "CF01"
+    ],
+    "core_hypothesis": "Selecting greedy soup ingredients via disjoint VA+TCV validation followed by fixed-source BN recalibration beats both uniform SWAD+BN and single-checkpoint VA+TCV on OOD accuracy and ECE.",
+    "empirical_anchors": [
+      {
+        "ref_no": "[1]",
+        "record_id": "R01",
+        "locator": "Sec. 4 Table 1, p. 5",
+        "failure_mode": "In-domain greedy soup leaves shift calibration unimproved."
+      },
+      {
+        "ref_no": "[3]",
+        "record_id": "R03",
+        "locator": "Sec. 4.1 Table 1, p. 5",
+        "failure_mode": "VA+TCV selects only a single model rather than a variance-reduced soup."
+      },
+      {
+        "ref_no": "[4]",
+        "record_id": "R04",
+        "locator": "App. D.1 Table D.1",
+        "failure_mode": "Uncalibrated weight averaging collapses BN statistics to 48.36%."
+      }
+    ],
+    "code_or_math_anchor": {
+      "baseline_ref": "[1]",
+      "repo_or_module": "domainbed/scripts/sweep_soup.py",
+      "equation_or_hook": "Greedy ingredient acceptance loop + torch.optim.swa_utils.update_bn",
+      "intervention": "Score greedy soup candidates on disjoint VA+TCV shifts and run 1,024-sample source BN recalibration before acceptance"
+    },
+    "typed_claims": [
+      {
+        "claim_id": "H01-C1",
+        "dimension": "Methodology",
+        "importance": 1.0,
+        "statement": "Disjoint shift-crafted validation guiding greedy weight soup selection with post-merge source BatchNorm recalibration.",
+        "search_queries": [
+          "greedy model soup shift validation batchnorm recalibration"
+        ]
+      }
+    ],
+    "mve_48h_sketch": "2-GPUh post-hoc replay on 12 saved OfficeHome ResNet-50 checkpoints.",
+    "estimated_gpu_hours": "18 GPUh",
+    "primary_risk": "Greedy filtering on shift validation could over-prune diverse checkpoints."
+  },
+  {
+    "candidate_id": "H02",
+    "title": "Shared-Head Cosine-Barrier Warmup for Multi-Run Mode Connectivity",
+    "orthogonality_level": "L2_training_or_objective",
+    "new_mechanism_class": "training_dynamics_or_curriculum",
+    "target_gap_ids": [
+      "CF01"
+    ],
+    "core_hypothesis": "Freezing shared linear-probe heads during high-LR warmup prevents mode-connectivity barriers across diverse augmentation runs.",
+    "empirical_anchors": [
+      {
+        "ref_no": "[2]",
+        "record_id": "R02",
+        "locator": "Sec. 5 Table 1, p. 7",
+        "failure_mode": "Random head initialization breaks DiWA linear mode connectivity."
+      },
+      {
+        "ref_no": "[1]",
+        "record_id": "R01",
+        "locator": "App. B Fig. B.2",
+        "failure_mode": "High learning-rate runs degrade uniform soup."
+      }
+    ],
+    "code_or_math_anchor": {
+      "baseline_ref": "[2]",
+      "repo_or_module": "diwa/train_LP_FT.py",
+      "equation_or_hook": "Two-stage LP-FT optimizer param_groups",
+      "intervention": "Freeze linear head for first 20% steps while ramping backbone LR"
+    },
+    "typed_claims": [
+      {
+        "claim_id": "H02-C1",
+        "dimension": "Methodology",
+        "importance": 0.8,
+        "statement": "Warmup head-freezing curriculum preserving linear mode connectivity under aggressive augmentation.",
+        "search_queries": [
+          "linear mode connectivity head freezing warmup domain generalization"
+        ]
+      }
+    ],
+    "mve_48h_sketch": "6-GPUh 2-run interpolation barrier check on OfficeHome.",
+    "estimated_gpu_hours": "24 GPUh",
+    "primary_risk": "Already partially covered by standard LP-FT."
+  },
+  {
+    "candidate_id": "H03",
+    "title": "Post-Soup Temperature Scaling on Disjoint Shift-Crafted Validation",
+    "orthogonality_level": "L3_representation_or_solver",
+    "new_mechanism_class": "uncertainty_or_rejection_rule",
+    "target_gap_ids": [
+      "CF01"
+    ],
+    "core_hypothesis": "Fitting a single temperature scalar on disjoint VA+TCV shifts after BN-recalibrated weight averaging closes the OOD ECE gap.",
+    "empirical_anchors": [
+      {
+        "ref_no": "[1]",
+        "record_id": "R01",
+        "locator": "Sec. 4, p. 5",
+        "failure_mode": "Model soups do not improve ECE calibration."
+      },
+      {
+        "ref_no": "[4]",
+        "record_id": "R04",
+        "locator": "Sec. 4 Table 1",
+        "failure_mode": "In-domain reliability selection collapses to step 0."
+      }
+    ],
+    "code_or_math_anchor": {
+      "baseline_ref": "[3]",
+      "repo_or_module": "eval/calibration_head.py",
+      "equation_or_hook": "Logit temperature scaling T* on disjoint shift folds",
+      "intervention": "Optimize NLL temperature on disjoint TCV validation folds post-BN refresh"
+    },
+    "typed_claims": [
+      {
+        "claim_id": "H03-C1",
+        "dimension": "Result",
+        "importance": 0.7,
+        "statement": "Post-soup temperature scaling on disjoint synthetic shifts improves OOD ECE without accuracy loss.",
+        "search_queries": [
+          "model soup temperature scaling synthetic shift calibration"
+        ]
+      }
+    ],
+    "mve_48h_sketch": "1-GPUh post-hoc logit calibration on saved checkpoints.",
+    "estimated_gpu_hours": "12 GPUh",
+    "primary_risk": "Limited standalone methodological novelty."
+  }
+]

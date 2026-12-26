@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+title: "evidence-research-skills: Stdlib-Only Anti-Hallucination Agent Skills for Traceable Literature Synthesis and Falsifiable Experiment Design"
+message: "If you use this software or its evidence bus schemas in academic work, please cite it using the metadata below."
+type: software
+authors:
+  - name: "overwizard ma"
+    alias: "verwizard"
+repository-code: "https://github.com/verwizard/evidence-research-skills"
+url: "https://github.com/verwizard/evidence-research-skills"
+license: MIT
+version: "4.0.0"
+date-released: "2026-12-25"
+keywords:
+  - agent-skills
+  - literature-review
+  - experiment-design
+  - preregistration
+  - citation-verification
+  - numeric-grounding
+  - gbt7714-2025
+  - cochrane-raise

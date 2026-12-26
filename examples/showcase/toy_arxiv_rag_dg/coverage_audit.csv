@@ -1,0 +1,12 @@
+﻿dimension,value,n_records,n_keep,n_strong,n_partial,share_keep,flag,notes
+publication_year,2022,2,2,2,0,0.500,,
+publication_year,2024,1,0,0,0,0.000,,
+publication_year,2025,1,1,1,0,0.250,,
+publication_year,2026,1,1,1,0,0.250,incomplete_year,2026 incomplete at cutoff 2026-12-25.
+venue,IEEE Winter Conference on Applications of Computer Vision,1,1,1,0,0.250,,
+venue,International Conference on Machine Learning,1,1,1,0,0.250,,
+venue,Neural Information Processing Systems,1,1,1,0,0.250,,
+venue,Workshop Note,1,0,0,0,0.000,,
+venue,arXiv,1,1,1,0,0.250,,
+evidence_strength,strong,4,4,4,0,1.000,,
+evidence_strength,partial,0,0,0,0,0.000,,

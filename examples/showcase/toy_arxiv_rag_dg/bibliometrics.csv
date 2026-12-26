@@ -1,0 +1,5 @@
+﻿record_id,ref_no,venue,venue_type,journal_impact_factor,impact_factor_year,impact_factor_source,cas_quartile,cas_quartile_year,cas_quartile_source,conference_tier,conference_tier_source,citation_count,citation_source,citation_as_of,bibliometric_status,notes
+R01,[1],International Conference on Machine Learning,conference,,,,,,,CCF-A,CCF Catalog,620,OpenAlex,2026-12-25,verified,
+R02,[2],Neural Information Processing Systems,conference,,,,,,,CCF-A,CCF Catalog,140,OpenAlex,2026-12-25,verified,
+R03,[3],IEEE Winter Conference on Applications of Computer Vision,conference,,,,,,,CCF-C,CCF Catalog,12,OpenAlex,2026-12-25,verified,
+R04,[4],arXiv,preprint,,,,,,,,,0,OpenAlex,2026-12-25,verified,

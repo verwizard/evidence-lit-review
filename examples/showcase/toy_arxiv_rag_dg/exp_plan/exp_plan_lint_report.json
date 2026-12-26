@@ -1,0 +1,18 @@
+{
+  "project_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-lit-review\\examples\\showcase\\toy_arxiv_rag_dg",
+  "audit_mode": "standard",
+  "mode": "latex-paper",
+  "status": "pass",
+  "approved_choice": "H01",
+  "summary": {
+    "errors": 0,
+    "warnings": 0
+  },
+  "checks": {
+    "candidates_count": 3,
+    "orthogonality_levels": 3,
+    "ablation_rows": 5,
+    "gate1_verified": true
+  },
+  "issues": []
+}

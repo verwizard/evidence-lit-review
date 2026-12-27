@@ -1,0 +1,14 @@
+{
+  "project_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg",
+  "cache_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg\\_fulltext_cache",
+  "status": "pass",
+  "summary": {
+    "rows_evaluated": 2,
+    "record_cache_pairs_scanned": 5,
+    "caches_missing": 0,
+    "total_flagged_uncited_sections": 0,
+    "resolved_bounded": 0,
+    "unacknowledged_contradiction_risks": 0
+  },
+  "findings": []
+}

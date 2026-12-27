@@ -1,0 +1,91 @@
+{
+  "gate_id": "rw_outline",
+  "status": "approved",
+  "choice": "APPROVE_OUTLINE",
+  "reviewer": "human_researcher",
+  "approval_channel": "agent_relayed",
+  "confirm_phrase_sha256": "1e48d1e085559d10aeeb15e7d69dfaea3740fadcf22567f197db51b6396940e9",
+  "prepared_at": "2026-12-26T05:35:30Z",
+  "approved_at": "2026-12-26T05:35:31Z",
+  "elapsed_sec": 26.0,
+  "cooldown_required_sec": 15.0,
+  "constraints": {
+    "gpus": "1xRTX4090-24GB",
+    "max_days": 14,
+    "human_note": "Synthetic offline showcase fixture locking two CARS axes bridging H01"
+  },
+  "bound_artifacts": {
+    "metadata.json": {
+      "sha256": "337b5ca41cc09033e24ad9e6e32204ad588bbb7cda9add25ded14ddd7a39e4b5",
+      "bytes": 1794
+    },
+    "datapackage.json": {
+      "sha256": "d9caf0ebfd1240d1174bd9e1c6e567ab654c8358f9cab4772ac9bead71bc08a8",
+      "bytes": 21033
+    },
+    "screening.csv": {
+      "sha256": "05851c06d7ec48893ce6e6831ee1c789f2c5439f113e6e74b3fa3a513215e601",
+      "bytes": 2116
+    },
+    "evidence_table.csv": {
+      "sha256": "129e5e68ce4a7c45758dd922688b22ded7e6aa6e4bc6974a3ae8364ddfa2dbe9",
+      "bytes": 5053
+    },
+    "reference_map.csv": {
+      "sha256": "f45c2246ca7fcb8cca1e3b6fed38d06985dc9e8384c2f471e76744dc72a6eedf",
+      "bytes": 1380
+    },
+    "claim_registry.csv": {
+      "sha256": "bf0acbd5e92bd4353dfe22ca89df8e90aba3ffd98d880c7569c1a40f1ce291df",
+      "bytes": 1085
+    },
+    "search_log.csv": {
+      "sha256": "ec8bad104eff2a07d587dcd0bdf6f4d909cbfe5d4581b13332053198e7b2f545",
+      "bytes": 387
+    },
+    "comparison_matrix.csv": {
+      "sha256": "3a8d5f9aa1709b7da527d76264eb50230cdba6f1b400732387fa286ccb39a104",
+      "bytes": 999
+    },
+    "conflict_matrix.csv": {
+      "sha256": "d63e49507a6c7c88788bfa3f2dfd6db67dd545b482671a00422a04e7d505dbcc",
+      "bytes": 779
+    },
+    "evidence_matrix_by_route.csv": {
+      "sha256": "2132dc74c8d8c8f89506551f657209fe69055e5f28c53c604003a708c9bd0968",
+      "bytes": 1516
+    },
+    "coverage_audit.csv": {
+      "sha256": "e668783e0fa65c2f191f88be5560b5242ed42852130acc50f78b3258d2b0c5d9",
+      "bytes": 635
+    },
+    "bibliometrics.csv": {
+      "sha256": "b15a2fe64fd2db378ed62d8c6a2b52041478318b19686db5e9345562fbd068fd",
+      "bytes": 695
+    },
+    "related_work/our_method_brief.md": {
+      "sha256": "8ced7fd0c78265e3f92ca8d5ed0c3e9e433552285f97a611e65e3072bbfdacc0",
+      "bytes": 1631
+    },
+    "related_work/reasoning_graph.json": {
+      "sha256": "dbaf00ebb4d6662a832e3c8af2b8a3344ba410eb4a987bddcd902d63e89fe5f5",
+      "bytes": 2030
+    },
+    "related_work/positioning_matrix.csv": {
+      "sha256": "7bf3ba11fae313f8a436836b96577cfee0542f052315c082bea5d55ca09eb8ce",
+      "bytes": 1579
+    },
+    "related_work/unused_chunk_scan_report.json": {
+      "sha256": "5de5f2677040d69ee6b747702b90ec2a236ef5be4a1124db43c521c1e55fe230",
+      "bytes": 623
+    },
+    "related_work/gate_outline_review.md": {
+      "sha256": "3812bf227a6a89766309fdb6db54ba7b39e7a1f5bb7611112ea8b9436a8010d3",
+      "bytes": 2133
+    },
+    "exp_plan/gates/exp_gate1.approval.json": {
+      "sha256": "9bb2e2dd424253459d7a0c0c9dffe24519fe70b2564e99451d80ad785794a1a4",
+      "bytes": 2817
+    }
+  }
+}

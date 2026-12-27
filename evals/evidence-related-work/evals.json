@@ -1,0 +1,58 @@
+{
+  "skill_name": "evidence-related-work",
+  "version": "4.1.0",
+  "trigger_evals": [
+    {"id": "T01", "lang": "en", "category": "positive", "should_trigger": true, "query": "Use $evidence-related-work on my verified review folder to draft a CARS-structured LaTeX Related Work section and zero-orphan BibTeX subset."},
+    {"id": "T02", "lang": "en", "category": "positive", "should_trigger": true, "query": "Turn our verified 24-study evidence table and locked exp_plan H01 into a journal Related Work section with anti-strawman checking."},
+    {"id": "T03", "lang": "en", "category": "positive", "should_trigger": true, "query": "Compile related_work.tex and a pruned related_work.bib from reference_map.csv without orphan entries."},
+    {"id": "T04", "lang": "en", "category": "positive", "should_trigger": true, "query": "Build a LECTOR reasoning graph and positioning_matrix.csv comparing our domain generalization method against prior baselines."},
+    {"id": "T05", "lang": "en", "category": "positive", "should_trigger": true, "query": "Run an unused-chunk anti-strawman scan against cached full texts before writing our Related Work subsections."},
+    {"id": "T06", "lang": "zh", "category": "positive", "should_trigger": true, "query": "基于我已通过校验的文献综述证据表和锁定的开题方案，帮我撰写符合 GB/T 7714-2025 的硕士开题《国内外研究现状》并导出三线表 Word 文档。"},
+    {"id": "T07", "lang": "zh", "category": "positive", "should_trigger": true, "query": "使用 $evidence-related-work 桥接 exp_plan，先构建 CARS 对比定位矩阵做未引片段防稻草人扫描，再同时输出英文 LaTeX Related Work 和中文研究现状。"},
+    {"id": "T08", "lang": "zh", "category": "positive", "should_trigger": true, "query": "把我整理好的 evidence_table.csv 和 reference_map.csv 编排成不写流水账、每节结尾明确对比本文方法的 Related Work 草稿。"},
+    {"id": "T09", "lang": "zh", "category": "positive", "should_trigger": true, "query": "裁剪生成一个零孤儿条目的 related_work.bib，并检查 related_work.tex 里所有定量数字是否都能回溯到原文缓存。"},
+    {"id": "T10", "lang": "zh", "category": "positive", "should_trigger": true, "query": "把我的中文相关工作 Markdown 转成含宋体/Times New Roman 双字体、首行缩进两字符与标准三线表的学位论文 .docx。"},
+    {"id": "T11", "lang": "en", "category": "negative", "should_trigger": false, "query": "Search OpenAlex and arXiv from scratch to screen 40 papers on multimodal robotics."},
+    {"id": "T12", "lang": "en", "category": "negative", "should_trigger": false, "query": "Design 4 orthogonal research hypotheses and a 48h MVE preregistration plan with ClaimNov anti-scoop probing."},
+    {"id": "T13", "lang": "en", "category": "negative", "should_trigger": false, "query": "Fix a CUDA out-of-memory error in my PyTorch DataLoader."},
+    {"id": "T14", "lang": "en", "category": "negative", "should_trigger": false, "query": "Write a cover letter and rebuttal response for a rejected conference submission."},
+    {"id": "T15", "lang": "en", "category": "negative", "should_trigger": false, "query": "Summarize this single arXiv PDF into five bullet points."},
+    {"id": "T16", "lang": "zh", "category": "negative", "should_trigger": false, "query": "帮我从零开始在 OpenAlex 和 arXiv 检索并筛选 30 篇关于具身智能的文献，建立 10 表证据库。"},
+    {"id": "T17", "lang": "zh", "category": "negative", "should_trigger": false, "query": "基于文献缺口帮我设计可证伪的 48 小时最小可行探针实验和消融实验表。"},
+    {"id": "T18", "lang": "zh", "category": "negative", "should_trigger": false, "query": "把这篇英文摘要翻译成通顺的中文。"},
+    {"id": "T19", "lang": "zh", "category": "negative", "should_trigger": false, "query": "帮我运行一下 Python 单元测试看看脚本有没有语法报错。"},
+    {"id": "T20", "lang": "zh", "category": "negative", "should_trigger": false, "query": "写一个 GitHub Actions 工作流文件自动发布 Python 包。"},
+    {"id": "T21", "lang": "en", "category": "boundary", "should_trigger": true, "query": "We have no exp_plan yet, only a verified evidence-lit-review folder; help us draft a standalone LaTeX Related Work positioning our already-implemented algorithm."},
+    {"id": "T22", "lang": "en", "category": "boundary", "should_trigger": true, "query": "Audit my existing related_work.tex and related_work.bib for laundry-list paragraphs, orphan BibTeX keys, and uncited baseline limitations."},
+    {"id": "T23", "lang": "en", "category": "boundary", "should_trigger": true, "query": "Verify whether our Move-2 critique of SPNv2 in Related Work accidentally ignores its online refinement section."},
+    {"id": "T24", "lang": "en", "category": "boundary", "should_trigger": false, "query": "Run a statistical random-effects meta-analysis pooling odds ratios across 18 clinical trials."},
+    {"id": "T25", "lang": "en", "category": "boundary", "should_trigger": false, "query": "Write the full Introduction, Methodology, and Experiments sections of my NeurIPS paper from raw logs."},
+    {"id": "T26", "lang": "zh", "category": "boundary", "should_trigger": true, "query": "我还没有做 exp_plan，只有已经通过 review_lint 的文献综述目录，能直接录入我的方法简介并生成中英双语 Related Work 吗？"},
+    {"id": "T27", "lang": "zh", "category": "boundary", "should_trigger": true, "query": "帮我检查一下我写的《国内外研究现状》里是否存在连续三句流水账式罗列，以及所有 [N] 引文是否符合新国标 GB/T 7714-2025。"},
+    {"id": "T28", "lang": "zh", "category": "boundary", "should_trigger": true, "query": "请用独立盲审模式核验我们目录下上游综述、exp_plan 与 related_work 三阶段的 SHA-256 哈希链是否一致。"},
+    {"id": "T29", "lang": "zh", "category": "boundary", "should_trigger": false, "query": "请直接帮我修改上游 screening.csv 补入五篇新论文并顺手把 Related Work 也写完。"},
+    {"id": "T30", "lang": "zh", "category": "boundary", "should_trigger": false, "query": "帮我把 150 篇文献编排成跨页 LaTeX longtable 顶刊全领域 Survey。"}
+  ],
+  "execution_evals": [
+    {
+      "id": "E01",
+      "name": "auto_bridge_exp_plan_and_read_only_upstream",
+      "description": "init_related_work.py bridges locked exp_plan/ choice into our_method_brief.md without mutating any upstream CSV or exp_plan artifact."
+    },
+    {
+      "id": "E02",
+      "name": "pre_gate_unused_chunk_anti_strawman_block_and_bound",
+      "description": "related_work_lint.py --scan-unused-only detects uncited limitation/ablation counter-evidence in _fulltext_cache/*.full.md, blocks under --strict until bounded, and passes once verified_bounded."
+    },
+    {
+      "id": "E03",
+      "name": "zero_orphan_bibtex_and_latex_numeric_grounding",
+      "description": "compile_bib_subset.py prunes unused BibTeX entries, blocks retracted or ambiguous keys, and related_work_lint.py catches fabricated numbers in LaTeX sentences."
+    },
+    {
+      "id": "E04",
+      "name": "stdlib_ooxml_three_line_table_and_omml_verification",
+      "description": "export_docx_thesis.py applies Times New Roman + SimSun dual fonts, 2-char indentation, 1.5pt/0.75pt three-line tables with tblHeader, and preserves m:oMath verified by --verify-xml."
+    }
+  ]
+}

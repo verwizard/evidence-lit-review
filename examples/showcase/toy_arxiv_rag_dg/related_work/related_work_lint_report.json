@@ -1,0 +1,21 @@
+{
+  "project_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg",
+  "audit_mode": "standard",
+  "mode": "both",
+  "gbt_profile": "2025",
+  "status": "pass",
+  "summary": {
+    "errors": 0,
+    "warnings": 0,
+    "anti_strawman_unacknowledged": 0,
+    "numbers_checked": 35,
+    "numbers_grounded": 35,
+    "numbers_ungrounded": 0
+  },
+  "checks": {
+    "positioning_rows": 2,
+    "cited_unique_records": 4,
+    "rw_outline_gate_verified": true
+  },
+  "issues": []
+}

@@ -45,3 +45,17 @@
 {"ts": "2026-12-25T15:43:48Z", "file": "exp_plan/exp_plan_lint_report.json", "sha256": "836c8d5108cba178cd64c2a7c075bea88a8ef2cae7acc35d148922b09e57d1e0", "bytes": 1305, "caller": "exp_plan_lint.py"}
 {"ts": "2026-12-25T15:44:17Z", "file": "exp_plan/exp_plan_lint_report.json", "sha256": "12e3019c1bf8541c47f178b37da21b025ce8004312f5c32197a4ae97c9878b66", "bytes": 472, "caller": "exp_plan_lint.py"}
 {"ts": "2026-12-26T05:06:52Z", "file": "exp_plan/exp_plan_lint_report.json", "sha256": "12e3019c1bf8541c47f178b37da21b025ce8004312f5c32197a4ae97c9878b66", "bytes": 472, "caller": "exp_plan_lint.py"}
+{"ts": "2026-12-26T05:34:37Z", "file": "related_work/rw_metadata.json", "sha256": "57f7770e317736cdd6ca56c71c1e394182de30b847da13c6d0feac80dadabe57", "bytes": 1444, "caller": "init_related_work.py"}
+{"ts": "2026-12-26T05:34:37Z", "file": "related_work/our_method_brief.md", "sha256": "8ced7fd0c78265e3f92ca8d5ed0c3e9e433552285f97a611e65e3072bbfdacc0", "bytes": 1631, "caller": "init_related_work.py"}
+{"ts": "2026-12-26T05:34:37Z", "file": "related_work/reasoning_graph.json", "sha256": "daac205b325142abc59599c0d5523acce9cbbe282445eecaffd2c1bb7b7f14ca", "bytes": 194, "caller": "init_related_work.py"}
+{"ts": "2026-12-26T05:34:37Z", "file": "related_work/positioning_matrix.csv", "sha256": "4ffd3fe99dede2cee7f7180d883a1696e7ef2b4c154946b153bc24e7eb8f9881", "bytes": 183, "caller": "init_related_work.py"}
+{"ts": "2026-12-26T05:35:30Z", "file": "related_work/unused_chunk_scan_report.json", "sha256": "5de5f2677040d69ee6b747702b90ec2a236ef5be4a1124db43c521c1e55fe230", "bytes": 623, "caller": "gate.py:prepare"}
+{"ts": "2026-12-26T05:35:30Z", "file": "related_work/gate_outline_review.md", "sha256": "3812bf227a6a89766309fdb6db54ba7b39e7a1f5bb7611112ea8b9436a8010d3", "bytes": 2133, "caller": "gate.py:prepare"}
+{"ts": "2026-12-26T05:35:30Z", "file": ".evidence_state/gate_prep_rw_outline.json", "sha256": "427c4527306d76f75b9b88cb212d83907e4b9ba978db9533d6bd1602ba9bb020", "bytes": 2901, "caller": "gate_lock.prepare:rw_outline"}
+{"ts": "2026-12-26T05:35:31Z", "file": "related_work/gates/rw_outline.approval.json", "sha256": "303ec6bc70738d3749323089e3fa9c3619abdf8c250bc2587648ecedef2e836c", "bytes": 3182, "caller": "gate_lock.approve:rw_outline"}
+{"ts": "2026-12-26T05:35:31Z", "file": "related_work/related_work.bib", "sha256": "7ece357f885111e2ed5fea0b7a6f73682f9cb94b47713cc795634fda6fdbda7d", "bytes": 1639, "caller": "compile_bib_subset.py"}
+{"ts": "2026-12-26T05:35:39Z", "file": "related_work/bib_compile_report.json", "sha256": "4adea473e55c311ad751022de94d49257f0ef5c3421a288858e87593e8fa85e2", "bytes": 1065, "caller": "compile_bib_subset.py"}
+{"ts": "2026-12-26T05:35:40Z", "file": "related_work/unused_chunk_scan_report.json", "sha256": "5de5f2677040d69ee6b747702b90ec2a236ef5be4a1124db43c521c1e55fe230", "bytes": 623, "caller": "related_work_lint.py"}
+{"ts": "2026-12-26T05:35:40Z", "file": "related_work/related_work_lint_report.json", "sha256": "936ef4e4fcd50f059497fef3f13a6966d9199ae133718f5dc0427cfdc7b797ef", "bytes": 576, "caller": "related_work_lint.py"}
+{"ts": "2026-12-26T05:38:04Z", "file": "related_work/unused_chunk_scan_report.json", "sha256": "5de5f2677040d69ee6b747702b90ec2a236ef5be4a1124db43c521c1e55fe230", "bytes": 623, "caller": "related_work_lint.py"}
+{"ts": "2026-12-26T05:38:04Z", "file": "related_work/related_work_lint_report.json", "sha256": "d76db148a250779a0542499095e85ead84748f76036de93e890a8a5e37128a03", "bytes": 576, "caller": "related_work_lint.py"}

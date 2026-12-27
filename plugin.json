@@ -1,8 +1,8 @@
 {
   "$schema": "https://agentplugins.org/schema/1.0.0/plugin.json",
   "name": "evidence-research-skills",
-  "version": "4.0.0",
-  "description": "Stdlib-only, anti-hallucination academic research skill suite: traceable literature evidence compilation (evidence-lit-review) and falsifiable experiment/proposal architecture with ClaimNov anti-scooping and 48h MVE preregistration (evidence-exp-architect).",
+  "version": "4.1.0",
+  "description": "Stdlib-only, anti-hallucination academic research skill suite: traceable literature synthesis (evidence-lit-review), falsifiable experiment & proposal design (evidence-exp-architect), and CARS anti-strawman dual-genre Related Work compilation (evidence-related-work).",
   "author": {
     "name": "overwizard ma"
   },
@@ -13,6 +13,7 @@
     "academic-research",
     "literature-review",
     "experiment-design",
+    "related-work",
     "domain-generalization",
     "preregistration",
     "anti-hallucination",
@@ -21,6 +22,7 @@
   ],
   "skills": [
     "skills/evidence-lit-review",
-    "skills/evidence-exp-architect"
+    "skills/evidence-exp-architect",
+    "skills/evidence-related-work"
   ]
 }

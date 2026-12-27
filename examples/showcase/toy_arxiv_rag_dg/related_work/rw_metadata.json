@@ -1,0 +1,40 @@
+{
+  "schema_version": "4.1",
+  "bus_schema_version": "3.0",
+  "bus_schema_compat": ">=3.0,<4.0",
+  "upstream_topic": "Source-Only Model Selection and Weight Averaging in Domain Generalization",
+  "upstream_cutoff_date": "2026-12-25",
+  "upstream_keep_count": 4,
+  "mode": "both",
+  "created_date": "2026-12-26",
+  "exp_plan_bridge": {
+    "bridged": true,
+    "approval_path": "exp_plan/gates/exp_gate1.approval.json",
+    "locked_choice": "H01",
+    "locked_title": "Disjoint Shift-Validated Greedy Soup with Source BN Recalibration (ShiftSoup-BN)",
+    "inherited_gpus": "1xRTX4090-24GB",
+    "inherited_max_days": 14
+  },
+  "ai_assistance_disclosure": {
+    "standard": "Cochrane RAISE 2026 / PRISMA-AI",
+    "model_or_agent": "showcase-fixture-agent",
+    "disclosure_date": "2026-12-26",
+    "assisted_stages": [
+      "reasoning_graph_construction",
+      "cars_positioning_matrix",
+      "unused_chunk_anti_strawman_scan",
+      "dual_genre_related_work_drafting",
+      "citation_and_numeric_verification"
+    ],
+    "scope": "evidence-grounded CARS positioning, unused-chunk anti-strawman scanning, zero-orphan BibTeX subsetting, GB/T 7714-2025 formatting, and deterministic linting",
+    "verification_tools_run": [
+      "init_related_work.py",
+      "gate.py:prepare",
+      "gate.py:approve:rw_outline",
+      "compile_bib_subset.py",
+      "related_work_lint.py"
+    ],
+    "human_verification_status": "pending",
+    "retention_policy": "Retain related_work/ positioning matrix, anti-strawman scan, outline lock, and .bib subset for >=5 years."
+  }
+}

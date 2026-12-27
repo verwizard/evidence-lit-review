@@ -4,6 +4,18 @@ All notable changes to `evidence-research-skills` (evolved from `evidence-lit-re
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.0] - 2026-12-26
+
+### Added
+- **Second downstream skill `skills/evidence-related-work` (Direction A — CARS Anti-Strawman & Dual-Genre Related Work Compiler)**:
+  - `scripts/init_related_work.py`: Read-only `v3.x` upstream bus validation with automatic bridging of locked `exp_plan/gates/exp_gate1.approval.json` into `related_work/our_method_brief.md` (or standalone mode via `--no-bridge-exp-plan`), scaffolding `rw_metadata.json`, `LECTOR`-style `reasoning_graph.json`, and 11-column CARS `positioning_matrix.csv`.
+  - `scripts/gate.py`: Pre-gate Unused-Chunk Anti-Strawman scan across `_fulltext_cache/*.full.md`, human-readable `gate_outline_review.md` brief, and `>= 15s` cooldown + confirm-phrase SHA-256 outline lock (`related_work/gates/rw_outline.approval.json`) binding all 10 upstream CSVs plus bridged `exp_gate1.approval.json`.
+  - `scripts/compile_bib_subset.py`: Zero-orphan LaTeX `\cite*` subset compiler blocking retracted/failed entries and unresolved `CiteAnchor` keys, with optional `--natbib`, `--emit-standalone` wrapper, and isolated sandbox `pdflatex`/`xelatex` + `bibtex` compile verification (`--compile-check`, checking undefined citations and `Overfull \hbox > 10pt`).
+  - `scripts/export_docx_thesis.py`: Optional Layer-1 Pandoc conversion (native Word OMML equations) paired with a 100% stdlib OOXML post-processor and `--verify-xml` auditor enforcing `Times New Roman` + `宋体` dual fonts, `2`-character first-line indentation (`w:firstLineChars="200"`), and standard `1.5pt`/`0.75pt` three-line tables with repeating `w:tblHeader`.
+  - `scripts/related_work_lint.py`: Five-layer deterministic & anti-strawman verifier (`--scan-unused-only`, `--mode auto|latex-paper|zh-thesis|both`, `--gbt-profile 2025|2015`, `--strict`, `--blind-audit`) enforcing citation closure, unused-chunk contradiction scanning, `CiteAnchor` abstention checks, anti-laundry-list syntax, Move-3 subsection closure, landmark coverage, zero-TOCTOU gate locks, and 4-tier numeric grounding on both `.tex` and `.md`.
+- **Shared stdlib kernel promotions (`packages/evidence_core/`)**: Extracted `numeric_grounding.py` (extended with LaTeX `\cite*` prose cleaning and key parsing) and `bibtex_utils.py` into `packages/evidence_core/` and synced pure-text `_vendor/` copies across all three skills.
+- **Three-stage cross-skill blind audit (`tools/audit_gate.py`)**: Extended `--target` to `all|lit|exp|rw` with end-to-end SHA-256 chain continuity auditing (`lit <-> exp <-> rw`), extended `examples/showcase/toy_arxiv_rag_dg/` with verified `related_work/` deliverables (`< 150 KB` total), and added `evals/evidence-related-work/evals.json` + `tests/test_related_work.py`.
+
 ## [4.0.0] - 2026-12-25
 
 ### Added

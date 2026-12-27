@@ -18,6 +18,8 @@ VENDOR_FILES = (
     "atomic_io.py",
     "bus_schema.py",
     "gbt7714.py",
+    "bibtex_utils.py",
+    "numeric_grounding.py",
     "scholarly_api.py",
     "gate_lock.py",
 )

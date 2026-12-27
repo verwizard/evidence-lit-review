@@ -1,4 +1,4 @@
-# Evidence Research Skills (`v4.0.0`)
+# Evidence Research Skills (`v4.1.0`)
 
 <p align="center">
   <a href="README.md"><strong>English</strong></a> · <a href="README.zh-CN.md">简体中文</a>
@@ -8,48 +8,51 @@
   <a href="https://github.com/verwizard/evidence-research-skills/actions/workflows/test.yml"><img src="https://github.com/verwizard/evidence-research-skills/actions/workflows/test.yml/badge.svg" alt="Tests CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Python-3.8%E2%80%933.12%20(stdlib--only)-brightgreen.svg" alt="Python 3.8-3.12 stdlib-only">
-  <img src="https://img.shields.io/badge/Agent%20Skills%20%26%20Plugins-v4.0.0-purple.svg" alt="Agent Skills v4.0.0">
+  <img src="https://img.shields.io/badge/Agent%20Skills%20%26%20Plugins-v4.1.0-purple.svg" alt="Agent Skills v4.1.0">
 </p>
 
-**`evidence-research-skills`** (evolved from `evidence-lit-review`) is an open-standard, **100% Python standard-library** Agent Skill suite for **anti-hallucination literature synthesis and falsifiable research experiment design**. It runs natively across **Codex**, **Antigravity**, **Claude Code**, and **Cursor / Grok Build**, supporting both single-skill standalone installation and full plugin installation.
+**`evidence-research-skills`** (evolved from `evidence-lit-review`) is an open-standard, **100% Python standard-library** Agent Skill suite for **anti-hallucination literature synthesis, falsifiable experiment design, and CARS anti-strawman Related Work compilation**. It runs natively across **Codex**, **Antigravity**, **Claude Code**, and **Cursor / Grok Build**, supporting both single-skill standalone installation and full plugin installation.
 
 ## Positioning & Academic Integrity Boundaries
 
-- **Deterministic truth ledgers over prompt ceremony**: Every quantitative claim is grounded deterministically against lossless full-text caches (`_fulltext_cache/*.full.md`), citations and retractions are verified against live scholarly APIs (`Crossref`, `OpenAlex`, `doi.org`, `CSTR`, `arXiv`, `OpenReview`), and downstream experiment plans are cryptographically locked to the upstream 10-table `v3.0` CSV evidence bus via zero-TOCTOU `SHA-256` gates.
-- **Human research sovereignty**: AI assistance is disclosed transparently in alignment with **Cochrane RAISE 2026** and emerging **PRISMA-AI** guidance (`human_verification_status: "pending"` until human review). Hypothesis selection enforces a cross-turn `>= 15s` cooldown + researcher-chosen confirmation phrase and real hardware bounds (or `--strict-tty`).
-- **Known boundaries**: Core scripts use zero mandatory third-party packages (`Python 3.8–3.12`, `python -I` isolated-mode safe); standalone PDF extraction optionally uses locally installed `pymupdf`/`pypdf`/`pdfplumber` and otherwise degrades cleanly to arXiv HTML, DOI official abstracts, and `missing_fulltext_manifest.csv` for legal institutional retrieval.
+- **Deterministic truth ledgers over prompt ceremony**: Every quantitative claim in reviews and Related Work drafts is grounded deterministically against lossless full-text caches (`_fulltext_cache/*.full.md`), citations and retractions are verified against live scholarly APIs (`Crossref`, `OpenAlex`, `doi.org`, `CSTR`, `arXiv`, `OpenReview`), uncited limitation/ablation/appendix sections are scanned to prevent cherry-picked strawman attacks, and downstream stages are cryptographically locked to the upstream 10-table `v3.0` CSV bus via zero-TOCTOU `SHA-256` gates.
+- **Human research sovereignty**: AI assistance is disclosed transparently in alignment with **Cochrane RAISE 2026** and **PRISMA-AI** guidance (`human_verification_status: "pending"` until human review). Both experiment selection (`exp_gate1`) and Related Work outlines (`rw_outline`) enforce a cross-turn `>= 15s` cooldown + researcher-chosen confirmation phrase (or `--strict-tty`).
+- **Known boundaries**: Core scripts use zero mandatory third-party packages (`Python 3.8–3.12`, `python -I` isolated-mode safe); optional Layer-1 tools (`pymupdf`/`pypdf`/`pdfplumber`, `pandoc` for native OMML `.docx`, and `pdflatex`/`xelatex` + `bibtex` for sandbox TeX checks) are auto-detected and degrade cleanly when absent.
 
 ---
 
-## Suite Skills (`v4.0.0`)
+## Suite Skills (`v4.1.0`)
 
 ```mermaid
 flowchart LR
     subgraph Up["1. skills/evidence-lit-review (Upstream Evidence Compiler)"]
-        L1["init_review_project.py / lit_search.py<br/>Multi-source + Snowball + Co-citation + Sentinels"] --> L2["fetch_open_fulltext.py / plan_extract_batches.py<br/>Lossless .full.md + Adaptive .md + Map-Reduce"]
-        L2 --> L3["10-Table v3.0 CSV Bus + datapackage.json<br/>GB/T 7714-2025 / APA / BibTeX / CSL-JSON"]
-        L3 --> L4["verify_numeric_grounding.py + verify_citations.py<br/>+ review_lint.py --blind-audit --strict"]
+        L1["lit_search.py / fetch_open_fulltext.py<br/>Multi-source + Co-citation + Lossless .full.md"] --> L2["10-Table v3.0 CSV Bus + verify_numeric_grounding.py<br/>verify_citations.py + review_lint.py --blind-audit"]
     end
 
-    subgraph DownC["2. skills/evidence-exp-architect (Falsifiable Experiment & Proposal Architect)"]
-        C1["init_exp_plan.py + human_prior.md<br/>Pre-AI Intuition & Compute Envelope"] --> C2["candidates.json + novelty_probe.py<br/>ClaimNov 0-6m + 6-24m Anti-Scoop Audit"]
-        C2 --> C3["gate.py (exp_gate1.approval.json)<br/>>=15s Cooldown + Phrase + 10-CSV SHA-256 Lock"]
-        C3 --> C4["mve_preregistration.md + ablation_matrix.csv<br/>bind_exp_logs.py + exp_plan_lint.py --strict"]
+    subgraph DownC["2. skills/evidence-exp-architect (Direction C: Experiment Architect)"]
+        C1["human_prior.md + novelty_probe.py<br/>ClaimNov 0-6m + 6-24m Anti-Scoop"] --> C2["gate.py (exp_gate1) + mve_preregistration.md<br/>bind_exp_logs.py + exp_plan_lint.py --strict"]
     end
 
-    L4 ==>|"Read-only SHA-256 Bus"| C1
+    subgraph DownA["3. skills/evidence-related-work (Direction A: Related Work Compiler)"]
+        A1["init_related_work.py + positioning_matrix.csv<br/>Pre-Gate Unused-Chunk Anti-Strawman Scan"] --> A2["gate.py (rw_outline) + compile_bib_subset.py<br/>export_docx_thesis.py + related_work_lint.py --strict"]
+    end
+
+    L2 ==>|"Read-only SHA-256 Bus"| C1
+    L2 ==>|"Read-only SHA-256 Bus"| A1
+    C2 -.->|"Auto-bridge locked Hxx"| A1
 ```
 
 | Skill | Path | Purpose | Do Not Use For |
 | :--- | :--- | :--- | :--- |
-| **`evidence-lit-review`** | `skills/evidence-lit-review` | Multi-source search, snowballing, co-citation, two-stage screening, dual-tier full-text extraction, 10-table `v3.0` CSV evidence bus, CNKI/CSTR/Crossref verification, 4-tier numeric grounding, `GB/T 7714—2025` / BibTeX export | Single-paper notes, brief Q&A, statistical meta-analysis pooling, or unprotocolled PRISMA claims |
-| **`evidence-exp-architect`** | `skills/evidence-exp-architect` | Consumes a verified `v3.x` review bus read-only to build formula/code-anchored orthogonal hypotheses, `ClaimNov` dual-window (`0–6m` + `6–24m`) anti-scoop audits, SHA-256 HITL gate locks, 48h MVE preregistrations, log-bound ablation tables, and English/Chinese proposals | Ad-hoc brainstorming without an upstream evidence bus, literature search from scratch, or prose `Related Work` copy-editing |
+| **`evidence-lit-review`** | `skills/evidence-lit-review` | Multi-source search, snowballing, co-citation, two-stage screening, dual-tier full-text extraction, 10-table `v3.0` CSV bus, CNKI/CSTR/Crossref verification, 4-tier numeric grounding, `GB/T 7714—2025` / BibTeX export | Single-paper notes, brief Q&A, statistical meta-analysis pooling, or unprotocolled PRISMA claims |
+| **`evidence-exp-architect`** | `skills/evidence-exp-architect` | Consumes a verified `v3.x` review bus read-only to build formula/code-anchored orthogonal hypotheses, `ClaimNov` dual-window anti-scoop audits, SHA-256 HITL locks, 48h MVE preregistrations, log-bound ablation tables, and English/Chinese proposals | Ad-hoc brainstorming without an upstream bus, literature search from scratch, or prose `Related Work` drafting |
+| **`evidence-related-work`** | `skills/evidence-related-work` | Consumes a verified `v3.x` bus (auto-bridging locked `exp_plan/` when present) to build `LECTOR` reasoning graphs, CARS positioning matrices, pre-gate Unused-Chunk Anti-Strawman scans, zero-orphan `.tex`/`.bib` drafts, and `GB/T 7714—2025` Chinese `.md`/`.docx` chapters | Raw literature search from scratch, experiment/ablation planning, or full 100+ paper standalone survey compilation |
 
 ---
 
 ## 30-Second Offline Dry-Run (Zero API Keys, Zero Dependencies)
 
-Clone the repository and audit the bundled public arXiv showcase (`examples/showcase/toy_arxiv_rag_dg`, covering both upstream `evidence-lit-review` and downstream `evidence-exp-architect` artifacts):
+Clone the repository and run the 3-stage blank-context blind audit (`lit` + `exp` + `rw`) on the bundled public arXiv showcase (`examples/showcase/toy_arxiv_rag_dg`, `< 150 KB`):
 
 ```bash
 python tools/vendor_sync.py --check
@@ -62,17 +65,17 @@ python -m unittest discover -s tests -p "test_*.py" -v
 
 ## Installation (Standalone Single Skill or Full Plugin)
 
-Every skill in `skills/<skill-name>/` carries a vendored pure-text copy of `evidence_core` (`scripts/_vendor/evidence_core/`), so you can install **one skill by itself** or install the **entire repository** as a plugin (`plugin.json` + `.claude-plugin/`).
+Every skill in `skills/<skill-name>/` carries a vendored pure-text copy of `evidence_core` (`scripts/_vendor/evidence_core/`), so you can install **any single skill standalone** or install the **entire repository** as a plugin (`plugin.json` + `.claude-plugin/`).
 
-### Option A: Install Individual Skills (`gh skill` / `npx skills` / Manual Copy)
+### Option A: Install Individual Skills (`npx skills` / Manual Copy)
 
 ```bash
-# Install a single skill via npx skills or gh skill
 npx skills add verwizard/evidence-research-skills --skill evidence-lit-review
 npx skills add verwizard/evidence-research-skills --skill evidence-exp-architect
+npx skills add verwizard/evidence-research-skills --skill evidence-related-work
 ```
 
-Or copy `skills/evidence-lit-review` and/or `skills/evidence-exp-architect` directly into your host's skill directory (`~/.codex/skills/`, `~/.gemini/config/skills/`, `~/.claude/skills/`, `~/.cursor/skills/`, or `<workspace>/.agents/skills/`).
+Or copy any `skills/<skill-name>` folder directly into your host's skill directory (`~/.codex/skills/`, `~/.gemini/config/skills/`, `~/.claude/skills/`, `~/.cursor/skills/`, or `<workspace>/.agents/skills/`).
 
 ### Option B: Standard Input Cards
 
@@ -89,7 +92,7 @@ Mandatory sentinels (optional): <DOIs, CSTRs, or arXiv/OpenReview IDs for recall
 Local materials (optional): <local PDF folder, .bib file, or read-only notes>
 Bibliography style: <auto (GB/T 7714-2025 for Chinese, APA for English) | gbt7714-2025 | apa>
 Output folder: <project_dir>
-Downstream goal: Feed verified v3.0 bus into $evidence-exp-architect
+Downstream goal: Feed verified v3.0 bus into $evidence-exp-architect and $evidence-related-work
 ```
 
 **2. Architect Falsifiable Experiments & Proposal (`$evidence-exp-architect`):**
@@ -104,14 +107,26 @@ Compute & schedule envelope: <e.g. 1x RTX 4060 Ti 16GB, <=180 GPUh, 60 days>
 Pause at Gate 1 (exp_gate1) after dual-window ClaimNov anti-scoop checks for my confirmation phrase.
 ```
 
+**3. Compile Anti-Strawman Dual-Genre Related Work (`$evidence-related-work`):**
+
+```text
+Use $evidence-related-work on my verified review folder <project_dir>.
+
+Mode: <both | latex-paper | zh-thesis>
+Bridge exp_plan: <yes (auto-bridge locked Hxx) | no (standalone method brief)>
+LaTeX options: <drop-in \cite{key} + --emit-standalone --compile-check>
+Chinese thesis options: <GB/T 7714-2025 + optional export_docx_thesis.py --verify-xml>
+Run pre-gate Unused-Chunk Anti-Strawman scan and pause at Gate (rw_outline) for my confirmation phrase.
+```
+
 ---
 
-## Repository Layout & CLI Surface
+## Repository Layout & Full 21-Script CLI Surface
 
 - `VERSION.json`, `plugin.json`, `.claude-plugin/{plugin,marketplace}.json`: Single version SSOT and dual ecosystem plugin manifests.
 - `AGENTS.md`, `CLAUDE.md`, `CITATION.cff`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, `docs/adr/0001..0010-*.md`: Compact routing guide (`< 2 KB`), citation metadata, `Issue-First` governance, and architectural decision records.
-- `packages/evidence_core/`: 100% stdlib SSOT (`atomic_io.py`, `bus_schema.py`, `datapackage_v3.json`, `gate_lock.py`, `gbt7714.py`, `scholarly_api.py`).
-- `tools/`: `vendor_sync.py` (pure-text `_vendor` sync & SHA-256 check), `sync_manifests.py` (manifest generator & version parity check), and `audit_gate.py` (blank-context cross-skill auditor).
+- `packages/evidence_core/`: 100% stdlib SSOT (`atomic_io.py`, `bibtex_utils.py`, `bus_schema.py`, `datapackage_v3.json`, `gate_lock.py`, `gbt7714.py`, `numeric_grounding.py`, `scholarly_api.py`).
+- `tools/`: `vendor_sync.py` (pure-text `_vendor` sync & SHA-256 check), `sync_manifests.py` (manifest generator & version parity check), and `audit_gate.py` (3-stage blank-context cross-skill auditor).
 - `skills/evidence-lit-review/` (11 CLI scripts):
   - `skills/evidence-lit-review/scripts/init_review_project.py`
   - `skills/evidence-lit-review/scripts/review_status.py`
@@ -130,5 +145,11 @@ Pause at Gate 1 (exp_gate1) after dual-window ClaimNov anti-scoop checks for my 
   - `skills/evidence-exp-architect/scripts/gate.py`
   - `skills/evidence-exp-architect/scripts/bind_exp_logs.py`
   - `skills/evidence-exp-architect/scripts/exp_plan_lint.py`
-- `examples/showcase/toy_arxiv_rag_dg/`: `< 150 KB` self-contained public arXiv showcase covering both skills.
-- `evals/` & `tests/`: Per-skill bilingual trigger/execution benchmarks (`evals/<skill>/evals.json`) and Tier-0 contract, functional, and mutation test suites (`tests/_meta/`, `tests/test_lit_review_scripts.py`, `tests/test_exp_architect.py`).
+- `skills/evidence-related-work/` (5 CLI scripts):
+  - `skills/evidence-related-work/scripts/init_related_work.py`
+  - `skills/evidence-related-work/scripts/gate.py`
+  - `skills/evidence-related-work/scripts/compile_bib_subset.py`
+  - `skills/evidence-related-work/scripts/export_docx_thesis.py`
+  - `skills/evidence-related-work/scripts/related_work_lint.py`
+- `examples/showcase/toy_arxiv_rag_dg/`: `< 150 KB` self-contained public arXiv showcase covering all three skills (`lit` + `exp` + `rw`).
+- `evals/` & `tests/`: Per-skill bilingual trigger/execution benchmarks (`evals/<skill>/evals.json`) and Tier-0 contract, functional, and mutation test suites (`tests/_meta/`, `tests/test_lit_review_scripts.py`, `tests/test_exp_architect.py`, `tests/test_related_work.py`).

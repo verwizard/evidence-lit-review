@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evidence Related Work"
+  short_description: "CARS positioning, anti-strawman scanning, and dual-genre Related Work compiler"
+  default_prompt: "Use $evidence-related-work on my verified evidence-lit-review project to build a CARS positioning matrix, run pre-gate unused-chunk anti-strawman scanning, lock the outline gate, and compile zero-orphan LaTeX Related Work and/or Chinese GB/T 7714-2025 thesis sections."

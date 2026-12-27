@@ -1,11 +1,13 @@
 {
   "source": "packages/evidence_core",
   "files": {
-    "__init__.py": "8fe40a23c2c83d17cd194040b92b791c9b8739d777a16146576cad29c2d3af33",
+    "__init__.py": "c91160b5a0a204e92791a4a68b94eceaa4885d2b1eeabdab4410f0114387644d",
     "datapackage_v3.json": "e8842689b5d99ca1ccc30309a7dec38321003591f23fcda596b6b20753642f1d",
     "atomic_io.py": "cc17f36ee1c6e57abd6a1cf2aebbaf4796db6b026cfa8b558d4852da566ab67a",
     "bus_schema.py": "dcefa05445587252e0b3b2aaa29845fcb0b9fc2effeab661f9dce91c14994a67",
     "gbt7714.py": "73ed7fd62c5bc5cc45f5ea29977feb4ab3225e7b2aed275132ae6895067c4dc6",
+    "bibtex_utils.py": "d6b43f151c0a0354c4adcc7b17d0c8f5665b53ee199f58a9d09bd652e4e2ce80",
+    "numeric_grounding.py": "880448a4f7a7a0030239bd0e0642a2b6ac4232f9ad5d3ba284e1ac300c4c901a",
     "scholarly_api.py": "2fc8db57c6350c589a7360b83d0284d1526299be088f3d3d270cdf9bda9352eb",
     "gate_lock.py": "b37855645c1bffd0829cd3719f31766c0bed064b99173aa240af1e63cfb0546e"
   }

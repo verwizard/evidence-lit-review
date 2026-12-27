@@ -1,0 +1,4 @@
+{"ts": "2026-12-26T05:35:30Z", "file": "rw_metadata.json", "sha256": "28b1ce4641f782bc0c28fd8a3bdf488fe545a9b62f635c6e5f2cc89df257b993", "bytes": 1469, "caller": "gate.py:prepare"}
+{"ts": "2026-12-26T05:35:31Z", "file": "rw_metadata.json", "sha256": "c1fb5ce3c434776a1ea097640ad620c5c976166389aed7bb26a2cf31da8de9c6", "bytes": 1505, "caller": "gate.py:approve:rw_outline"}
+{"ts": "2026-12-26T05:35:39Z", "file": "rw_metadata.json", "sha256": "f4689246ee82d01858bea6789d4e688f9257c0689cf65d29ead204f0f2955d8e", "bytes": 1536, "caller": "compile_bib_subset.py"}
+{"ts": "2026-12-26T05:35:40Z", "file": "rw_metadata.json", "sha256": "5333f2ec86c6e5087cee3120584f1d896727c2d620a4e68ed5d040da70d977a5", "bytes": 1566, "caller": "related_work_lint.py"}

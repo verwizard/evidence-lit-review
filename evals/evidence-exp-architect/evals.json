@@ -1,6 +1,6 @@
 {
   "skill_name": "evidence-exp-architect",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Bilingual trigger routing benchmark (30 cases: 10 positive, 10 negative, 10 boundary) and end-to-end execution contracts (4 cases) for evidence-exp-architect.",
   "trigger_evals": [
     {"id": "T01", "category": "positive", "lang": "zh", "prompt": "基于我已经跑通 review_lint 的综述目录 D:\\MyResearch\\P001_review，帮我设计可证伪的研究假设、做近两年 arXiv/OpenReview 防撞车检索，并制定 48 小时 MVE 预注册实验方案。", "should_trigger": true, "rationale": "Canonical Chinese experiment design from a verified evidence-lit-review project with anti-scoop check and 48h MVE preregistration."},

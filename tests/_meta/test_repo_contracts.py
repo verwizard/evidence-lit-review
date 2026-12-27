@@ -70,6 +70,21 @@ SKILL_SPECS = {
             "references/templates-dual-mode.md",
         ),
     },
+    "evidence-related-work": {
+        "display_name": "Evidence Related Work",
+        "cli_doc": "references/dual-genre-gbt2025.md",
+        "scripts": (
+            "scripts/init_related_work.py",
+            "scripts/gate.py",
+            "scripts/compile_bib_subset.py",
+            "scripts/export_docx_thesis.py",
+            "scripts/related_work_lint.py",
+        ),
+        "references": (
+            "references/cars-rhetoric-rules.md",
+            "references/dual-genre-gbt2025.md",
+        ),
+    },
 }
 
 
@@ -117,12 +132,15 @@ class RepoContractTests(unittest.TestCase):
 
         ap = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))
         self.assertTrue(set(ap.keys()).issubset(AP_ALLOWED_TOP_KEYS))
-        self.assertEqual(ap["skills"], ["skills/evidence-lit-review", "skills/evidence-exp-architect"])
+        self.assertEqual(
+            ap["skills"],
+            ["skills/evidence-lit-review", "skills/evidence-exp-architect", "skills/evidence-related-work"],
+        )
 
         mp = json.loads((REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
         self.assertEqual(
             mp["plugins"][0]["skills"],
-            ["./skills/evidence-lit-review", "./skills/evidence-exp-architect"],
+            ["./skills/evidence-lit-review", "./skills/evidence-exp-architect", "./skills/evidence-related-work"],
         )
 
     def test_governance_files_agents_budget_and_ten_adrs_present(self) -> None:
@@ -173,7 +191,7 @@ class RepoContractTests(unittest.TestCase):
                 self.assertIn(f"({rf})", raw_md, f"{sname}/SKILL.md missing link to {rf}")
                 rpath = sdir / rf
                 self.assertTrue(rpath.is_file())
-                if sname == "evidence-exp-architect":
+                if sname in {"evidence-exp-architect", "evidence-related-work"}:
                     r_lines = rpath.read_text(encoding="utf-8").splitlines()
                     self.assertLessEqual(len(r_lines), 300, f"{rf} exceeds 300 lines")
                     self.assertIn("Table of Contents", "\n".join(r_lines[:15]), f"{rf} missing top Table of Contents")
@@ -187,7 +205,7 @@ class RepoContractTests(unittest.TestCase):
                     rel = target.split("#")[0]
                     self.assertTrue((md_path.parent / rel).resolve().exists(), f"Broken link '{target}' in {md_path}")
 
-    def test_bidirectional_doc_argparse_parity_for_all_sixteen_scripts(self) -> None:
+    def test_bidirectional_doc_argparse_parity_for_all_twenty_one_scripts(self) -> None:
         for sname, spec in SKILL_SPECS.items():
             sdir = REPO_ROOT / "skills" / sname
             cli_doc = (sdir / spec["cli_doc"]).read_text(encoding="utf-8")
@@ -307,6 +325,11 @@ class RepoContractTests(unittest.TestCase):
         self.assertEqual(rep["status"], "pass")
         self.assertEqual(rep["summary"]["total_errors"], 0)
         self.assertEqual(rep["summary"]["total_warnings"], 0)
+        self.assertEqual(
+            rep["summary"]["stages_audited"],
+            ["evidence-lit-review", "evidence-exp-architect", "evidence-related-work"],
+        )
+        self.assertEqual(rep["summary"]["cross_stage_hash_drifts"], [])
 
 
 if __name__ == "__main__":

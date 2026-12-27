@@ -1,0 +1,26 @@
+{
+  "project_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg",
+  "tex_file": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg\\related_work\\related_work.tex",
+  "output_bib": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg\\related_work\\related_work.bib",
+  "standalone_tex": "",
+  "status": "pass",
+  "cited_keys_count": 4,
+  "emitted_bib_entries": 4,
+  "orphan_bib_entries": 0,
+  "cited_keys": [
+    "Wortsman2022ModelSoups",
+    "Rame2022DiWA",
+    "Liu2026ReliabilitySelect",
+    "Efthymiadis2025ShiftVal"
+  ],
+  "abstention_items": [],
+  "blocked_citations": [],
+  "compile_check": {
+    "status": "pass",
+    "engine": "pdflatex.exe",
+    "has_cjk": false,
+    "pdf_built": true,
+    "errors": [],
+    "overfull_gt_10pt": []
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "schema_version": "4.1",
+  "target_method_title": "Shift-Crafted Validation Filtered Weight Averaging with Source BN Recalibration (H01)",
+  "nodes": [
+    {
+      "id": "N1",
+      "role": "premise",
+      "statement": "Shared-basin weight averaging (Model Soups and DiWA) lowers out-of-distribution error variance at single-model inference latency.",
+      "supporting_refs": ["[1]", "[2]"]
+    },
+    {
+      "id": "N2",
+      "role": "premise",
+      "statement": "Disjoint shift-crafted validation (VA+TCV) dramatically improves zero-target OOD model ranking over vanilla source validation.",
+      "supporting_refs": ["[3]"]
+    },
+    {
+      "id": "N3",
+      "role": "limitation",
+      "statement": "Single-checkpoint selection leaves variance unaveraged and collapses under naive reliability metrics, while uncalibrated weight averaging degrades without source BN recalibration.",
+      "supporting_refs": ["[1]", "[2]", "[4]"]
+    },
+    {
+      "id": "N4",
+      "role": "wedge",
+      "statement": "Filtering shared-basin candidate trajectories with disjoint shift-crafted validation prior to BN-recalibrated weight averaging combines strong zero-target screening with variance reduction.",
+      "supporting_refs": ["[1]", "[2]", "[3]", "[4]"]
+    }
+  ],
+  "edges": [
+    {"source": "N1", "target": "N3", "inference_type": "abduction"},
+    {"source": "N2", "target": "N3", "inference_type": "abduction"},
+    {"source": "N3", "target": "N4", "inference_type": "deduction"}
+  ],
+  "subsection_plan": [
+    {
+      "axis_id": "AX01",
+      "title_en": "Shared-Basin Weight Averaging and Normalization Alignment",
+      "title_zh": "共享吸引盆权重平均与归一化对齐",
+      "node_ids": ["N1", "N3", "N4"],
+      "target_refs": ["[1]", "[2]", "[4]"]
+    },
+    {
+      "axis_id": "AX02",
+      "title_en": "Zero-Target Source-Only Checkpoint Selection",
+      "title_zh": "无目标域源域检查点选择准则",
+      "node_ids": ["N2", "N3", "N4"],
+      "target_refs": ["[3]", "[4]"]
+    }
+  ]
+}

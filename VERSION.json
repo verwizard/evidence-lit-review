@@ -1,9 +1,9 @@
 {
   "suite_name": "evidence-research-skills",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "bus_schema_version": "3.0",
   "bus_schema_compat": ">=3.0,<4.0",
-  "description": "Stdlib-only, anti-hallucination academic research skill suite: traceable literature evidence compilation (evidence-lit-review) and falsifiable experiment/proposal architecture with ClaimNov anti-scooping and 48h MVE preregistration (evidence-exp-architect).",
+  "description": "Stdlib-only, anti-hallucination academic research skill suite: traceable literature synthesis (evidence-lit-review), falsifiable experiment & proposal design (evidence-exp-architect), and CARS anti-strawman dual-genre Related Work compilation (evidence-related-work).",
   "author": "overwizard ma",
   "github_handle": "verwizard",
   "license": "MIT",
@@ -13,6 +13,7 @@
     "academic-research",
     "literature-review",
     "experiment-design",
+    "related-work",
     "domain-generalization",
     "preregistration",
     "anti-hallucination",
@@ -31,6 +32,12 @@
       "path": "skills/evidence-exp-architect",
       "display_name": "Evidence Exp Architect",
       "short_description": "Evidence-grounded experiment design, anti-scoop check, and 48h MVE preregistration"
+    },
+    {
+      "name": "evidence-related-work",
+      "path": "skills/evidence-related-work",
+      "display_name": "Evidence Related Work",
+      "short_description": "CARS positioning, anti-strawman scanning, and dual-genre Related Work compiler"
     }
   ]
 }

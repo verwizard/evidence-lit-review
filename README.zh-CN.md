@@ -96,6 +96,7 @@ npx skills add verwizard/evidence-research-skills --skill evidence-survey-archit
 核心问题（2–3 个）：<聚焦的具体科学问题、对照口径或失败分析维度>
 时间范围与语种：<起始年份>—<结束年份>；<中英混合，中文输出 / 英文输出>
 目标纳入规模与试点：<例如 15–40 篇零 Key 模式或 80–200 篇 --run-api 模式；先用 3–5 篇哨兵校准口径>
+外接抽取模型（可选）：<留空 = 当前宿主 Agent 默认 | 厂商协议 + 任意模型名 + 可选 base_url / reasoning_effort>
 必引哨兵文献（可选）：<核心 DOI、CSTR、arXiv/OpenReview ID，用于召回率校验>
 已有本地素材（可选）：<本地 PDF 目录、.bib 文件或只读笔记入口>
 参考文献格式：<auto（中文默认 GB/T 7714-2025，英文默认 APA）| gbt7714-2025 | apa>
@@ -138,6 +139,18 @@ npx skills add verwizard/evidence-research-skills --skill evidence-survey-archit
 排版与验编选项：<compile_master_table.py --compile-check 验编跨页 longtable + 中文 GB/T 7714-2025 --export-docx --verify-xml>
 请先校验主分类轴 100% 互斥覆盖并在 survey_architecture 门禁处暂停，等待我输入确认口令解锁全文编译。
 ```
+
+### 方式 C：可选通用外部大模型接入对照（`plan_extract_batches.py --run-api`）
+
+遇到 `>= 10` 篇大综述（或希望把重负载批量文献精读切给自己的外部/本地模型配额）时，无需安装任何第三方 SDK，可直接通过 `--run-api` 自由接入**任意**云端或本地大模型（零模型白名单限制）。建议先加 `--dry-run-cost` 零费用预估 Token，正式运行时强制执行 `batch_size=1` 单篇隔离、SQLite 断点续传（`_batches/api_cache.sqlite3`，绝不重复计费）及入库前 4 级数字回源单次自纠偏：
+
+| 模型厂商 / 本地推理引擎 | 接入协议 | 示例参数（接在 `plan_extract_batches.py <project_dir> --run-api` 后） |
+|---|---|---|
+| **OpenAI** | OpenAI 兼容 | `--provider openai --model <模型ID> --reasoning-effort high --strict-enums`（默认读 `OPENAI_API_KEY`） |
+| **DeepSeek / 通义千问 Qwen / 硅基流动 / OpenRouter** | OpenAI 兼容 | `--provider openai --base-url <接口地址>/v1 --model <模型ID> --api-key-env <环境变量名>` |
+| **Google Gemini** | Gemini 原生 | `--provider gemini --model <gemini模型ID> --strict-enums`（默认读 `GEMINI_API_KEY`） |
+| **Anthropic Claude** | Anthropic 原生 | `--provider anthropic --model <claude模型ID> --strict-enums`（默认读 `ANTHROPIC_API_KEY`） |
+| **本地 `Ollama` / `vLLM` / `SGLang`** | OpenAI 兼容 | `--provider openai --base-url http://127.0.0.1:11434/v1 --model <本地模型名>`（自动绕过代理） |
 
 ---
 

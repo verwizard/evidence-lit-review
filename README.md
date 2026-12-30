@@ -96,6 +96,7 @@ Topic: <research topic>
 Core research questions (2–3): <specific questions, comparison axes, or failure modes>
 Years & language: <start-year>–<end-year>; <English / Chinese / bilingual>
 Target size & pilot: <e.g. 15–40 studies (zero API key) or 80–200 studies (--run-api); calibrate 3–5 sentinels first>
+External extraction LLM (optional): <blank = host agent default | provider + model + optional base_url / reasoning_effort>
 Mandatory sentinels (optional): <DOIs, CSTRs, or arXiv/OpenReview IDs for recall check>
 Local materials (optional): <local PDF folder, .bib file, or read-only notes>
 Bibliography style: <auto (GB/T 7714-2025 for Chinese, APA for English) | gbt7714-2025 | apa>
@@ -138,6 +139,18 @@ Unified mathematical notation: <harmonize conflicting metric/operator symbols in
 LaTeX & Word options: <cross-page longtable --compile-check + Chinese GB/T 7714-2025 --export-docx --verify-xml>
 Pause at Gate (survey_architecture) after verifying 100% primary taxonomy coverage for my confirmation phrase.
 ```
+
+### Option C: Optional Universal External LLM Connector (`plan_extract_batches.py --run-api`)
+
+When extracting `>= 10` papers (or saving host context quota), users can freely plug in **any** external or local LLM without third-party SDKs or hardcoded model whitelists. Always preview token budgets with `--dry-run-cost` first; live runs enforce `batch_size=1` isolation, SQLite crash-resume (`_batches/api_cache.sqlite3`, zero duplicate billing), and inline 4-tier numeric grounding self-repair:
+
+| Provider / Runtime | Wire Protocol | Example CLI Flags (`plan_extract_batches.py <project_dir> --run-api ...`) |
+|---|---|---|
+| **OpenAI** | OpenAI-compatible | `--provider openai --model <model_id> --reasoning-effort high --strict-enums` (`OPENAI_API_KEY`) |
+| **DeepSeek / Qwen / SiliconFlow / OpenRouter** | OpenAI-compatible | `--provider openai --base-url <endpoint>/v1 --model <model_id> --api-key-env <ENV_NAME>` |
+| **Google Gemini** | Gemini native | `--provider gemini --model <gemini_model_id> --strict-enums` (`GEMINI_API_KEY`) |
+| **Anthropic Claude** | Anthropic native | `--provider anthropic --model <claude_model_id> --strict-enums` (`ANTHROPIC_API_KEY`) |
+| **Local `Ollama` / `vLLM` / `SGLang`** | OpenAI-compatible | `--provider openai --base-url http://127.0.0.1:11434/v1 --model <local_model>` (auto `NO_PROXY`) |
 
 ---
 

@@ -164,7 +164,7 @@ python "<skill_dir>/scripts/plan_extract_batches.py" "<project_dir>" \
   --run-api [--provider auto|openai|gemini|anthropic] [--model "<model_id>"] \
   [--base-url "<endpoint>"] [--api-key-env OPENAI_API_KEY] [--concurrency 4] \
   [--max-papers 0] [--dry-run-cost] [--max-chars-per-paper 48000] [--timeout 90] \
-  [--cache-db "<sqlite_path>"] [--strict-enums]
+  [--reasoning-effort low|medium|high|xhigh] [--cache-db "<sqlite_path>"] [--strict-enums]
 
 # Reduce: upsert _batches/batch_*_evidence.json into evidence_table.csv + run 5 cross-batch drift checks
 python "<skill_dir>/scripts/plan_extract_batches.py" "<project_dir>" \

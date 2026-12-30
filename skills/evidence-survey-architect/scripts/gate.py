@@ -89,7 +89,7 @@ def _render_architecture_review(
         if not isinstance(m, dict):
             continue
         lines.append(
-            f"| `{m.get('macro_name')}` | `${m.get('latex_expansion')}$` | {m.get('semantic_meaning')} | "
+            f"| `{m.get('macro_name')}` | ${m.get('latex_expansion')}$ | {m.get('semantic_meaning')} | "
             f"`{m.get('domain_unit') or '—'}` | {m.get('introduced_in_section', 1)} |"
         )
 
@@ -125,7 +125,9 @@ def _render_architecture_review(
             "",
             "## 4. Researcher Confirmation",
             "",
-            "Reply in the next turn with `--choice APPROVE_ARCHITECTURE`, a custom non-generic `--confirm-phrase`, and a brief `--human-note`.",
+            "Reply in the next turn (after at least 15 seconds) confirming approval with a custom non-generic phrase (not `ok`/`yes`) and a brief architecture rationale. "
+            'Example: `"APPROVE_ARCHITECTURE | Phrase: SURVEY-DAG-LOCK-1230 | Approved 100%-coverage taxonomy, notation ledger, and longtable columns"` '
+            "(maps to `--choice APPROVE_ARCHITECTURE`, `--confirm-phrase`, `--human-note`).",
             "",
         ]
     )

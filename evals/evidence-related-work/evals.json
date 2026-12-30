@@ -1,6 +1,6 @@
 {
   "skill_name": "evidence-related-work",
-  "version": "4.2.0",
+  "version": "4.2.1",
   "trigger_evals": [
     {"id": "T01", "lang": "en", "category": "positive", "should_trigger": true, "query": "Use $evidence-related-work on my verified review folder to draft a CARS-structured LaTeX Related Work section and zero-orphan BibTeX subset."},
     {"id": "T02", "lang": "en", "category": "positive", "should_trigger": true, "query": "Turn our verified 24-study evidence table and locked exp_plan H01 into a journal Related Work section with anti-strawman checking."},

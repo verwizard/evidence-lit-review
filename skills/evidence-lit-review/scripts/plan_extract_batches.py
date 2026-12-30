@@ -612,6 +612,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run-cost", action="store_true", help="With --run-api, estimate SQLite cache hits and tokens with zero network calls")
     parser.add_argument("--max-chars-per-paper", type=int, default=48000, help="With --run-api, max UTF-8 chars per isolated single-paper prompt (default: 48000)")
     parser.add_argument("--timeout", type=float, default=90.0, help="With --run-api, per-request HTTP timeout in seconds (default: 90)")
+    parser.add_argument("--reasoning-effort", choices=("", "low", "medium", "high", "xhigh"), default="", help="With --run-api, optional reasoning effort level for reasoning models (low|medium|high|xhigh)")
     parser.add_argument("--cache-db", default=None, help="With --run-api, custom SQLite checkpoint cache path (default: <batches_dir>/api_cache.sqlite3)")
     args = parser.parse_args(argv)
 
@@ -645,6 +646,7 @@ def main(argv: list[str] | None = None) -> int:
             dry_run_cost=args.dry_run_cost,
             max_chars_per_paper=args.max_chars_per_paper,
             timeout=args.timeout,
+            reasoning_effort=args.reasoning_effort,
             cache_db_path=cache_db,
             strict_enums=args.strict_enums,
         )

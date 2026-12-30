@@ -184,6 +184,7 @@ def call_openai_compatible(
     system_prompt: str,
     user_prompt: str,
     timeout: float,
+    reasoning_effort: str = "",
 ) -> dict[str, object]:
     url = base_url.rstrip("/") + "/chat/completions"
     headers: dict[str, str] = {}
@@ -191,13 +192,32 @@ def call_openai_compatible(
         headers["Authorization"] = f"Bearer {api_key}"
     payload: dict[str, object] = {
         "model": model,
-        "temperature": 0.0,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
     }
-    data, latency_ms = _http_post_json(url, headers=headers, payload=payload, timeout=timeout)
+    m_low = (model or "").strip().lower()
+    if not re.match(r"^(?:o[134](?:$|-)|gpt-5(?:$|[.-])|gpt-6(?:$|[.-]))", m_low):
+        payload["temperature"] = 0.0
+    eff_re = (reasoning_effort or "").strip().lower()
+    if eff_re:
+        payload["reasoning_effort"] = eff_re
+    try:
+        data, latency_ms = _http_post_json(url, headers=headers, payload=payload, timeout=timeout)
+    except FatalAPIError as exc:
+        msg_l = str(exc).lower()
+        retried = False
+        if "temperature" in payload and "temperature" in msg_l:
+            payload.pop("temperature", None)
+            retried = True
+        if "reasoning_effort" in payload and "reasoning_effort" in msg_l:
+            payload.pop("reasoning_effort", None)
+            retried = True
+        if retried:
+            data, latency_ms = _http_post_json(url, headers=headers, payload=payload, timeout=timeout)
+        else:
+            raise
     choices = data.get("choices") or []
     content = ""
     if isinstance(choices, list) and choices:
@@ -222,6 +242,7 @@ def call_gemini_native(
     system_prompt: str,
     user_prompt: str,
     timeout: float,
+    reasoning_effort: str = "",
 ) -> dict[str, object]:
     clean_model = model[7:] if model.startswith("models/") else model
     url = f"{base_url.rstrip('/')}/models/{urllib.parse.quote(clean_model)}:generateContent"
@@ -256,6 +277,7 @@ def call_anthropic_native(
     system_prompt: str,
     user_prompt: str,
     timeout: float,
+    reasoning_effort: str = "",
 ) -> dict[str, object]:
     url = base_url.rstrip("/") + "/messages"
     headers = {"anthropic-version": "2023-06-01"}
@@ -302,10 +324,10 @@ def build_stable_system_prompt(topic: str, locked_routes: list[str]) -> str:
             json.dumps(EVIDENCE_ENUMS, ensure_ascii=False, sort_keys=True),
             route_spec,
             "Non-negotiable rules:",
-            "1. Mark `evidence_strength` = \"strong\" ONLY when full-text sections/tables/figures are present in the input and cited explicitly in `evidence_locator` (e.g., 'Sec. 4.2, Table 2, p. 7'); otherwise mark \"partial\".",
+            "1. When the input contains full-text sections/tables/figures (source_mode != unavailable), set `evidence_strength` = \"strong\", cite the exact heading/table/figure in `evidence_locator` (e.g., 'Sec. 4.2, Table 2, p. 7' or 'Section 4 Main Results'), and summarize what was verified in `evidence_checked` (e.g., 'Verified Sec. 4'). Otherwise set `evidence_strength` = \"partial\" and `evidence_checked` = \"metadata_only\".",
             "2. Rate `methodological_quality` ('high'|'moderate'|'low'|'unclear') independently of `evidence_strength`.",
             "3. Copy every empirical number in `outcomes`, `key_findings`, and `citable_claim` verbatim from the provided paper text; never invent or extrapolate metrics.",
-            "4. Keep `method`, `key_findings`, and `citable_claim` distinct and specific to this single paper.",
+            "4. Keep `method`, `key_findings`, and `citable_claim` distinct and specific to this single paper; all enum fields MUST be exact lowercase tokens.",
         ]
     )
 
@@ -411,7 +433,8 @@ def validate_extracted_row(
             errors.append(f"Column '{req_col}' is empty or too short")
 
     for col, allowed in ENUM_SCHEMAS["evidence_table.csv"].items():
-        val = normalized.get(col, "")
+        val = normalized.get(col, "").strip().lower()
+        normalized[col] = val
         if val not in allowed:
             errors.append(f"Invalid enum {col}='{val}' (allowed: {sorted(allowed)})")
 
@@ -563,10 +586,12 @@ def compute_paper_cache_key(
     system_prompt: str,
     provider: str,
     model: str,
+    reasoning_effort: str = "",
 ) -> str:
     p_sha = sha256_bytes(paper_text.encode("utf-8"))
     s_sha = sha256_bytes(system_prompt.encode("utf-8"))
-    raw = f"{record_id}\0{p_sha}\0{SCHEMA_VERSION}\0{s_sha}\0{provider}\0{model}".encode("utf-8")
+    re_suffix = f"\0{reasoning_effort.strip().lower()}" if (reasoning_effort or "").strip() else ""
+    raw = f"{record_id}\0{p_sha}\0{SCHEMA_VERSION}\0{s_sha}\0{provider}\0{model}{re_suffix}".encode("utf-8")
     return sha256_bytes(raw)
 
 
@@ -591,6 +616,7 @@ def run_api_batches(
     dry_run_cost: bool = False,
     max_chars_per_paper: int = 48_000,
     timeout: float = 90.0,
+    reasoning_effort: str = "",
     cache_db_path: Path | None = None,
     strict_enums: bool = False,
     max_http_retries: int = 3,
@@ -665,6 +691,7 @@ def run_api_batches(
                 system_prompt=system_prompt,
                 provider=eff_provider,
                 model=eff_model,
+                reasoning_effort=reasoning_effort,
             )
             hit = cache.get_verified(ckey)
             work_items.append(
@@ -753,6 +780,7 @@ def run_api_batches(
                     system_prompt=system_prompt,
                     user_prompt=u_prompt,
                     timeout=timeout,
+                    reasoning_effort=reasoning_effort,
                 )
             except TransientAPIError as exc:
                 last_err = exc

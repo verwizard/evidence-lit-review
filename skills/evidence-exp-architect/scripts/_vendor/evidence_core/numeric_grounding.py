@@ -38,13 +38,13 @@ ID_TAG_RE = re.compile(r"\b(?:R|S|Q|C|CF|CMP|RT|AB|H|PM|G)\d{1,4}\b")
 EN_LOCATOR_RE = re.compile(
     r"\b(?:Sec(?:tion)?s?\.?|Tab(?:le)?s?\.?|Fig(?:ure)?s?\.?|Eq(?:uation)?s?\.?"
     r"|Appendix|App\.?|Chap(?:ter)?s?\.?|Vol\.?|No\.?|Issue|pp?\.?|pages?)"
-    r"\s*(?:\(?\s*(?:[A-Z]\.?\d+|\d+(?:\.\d+)*)\s*\)?"
-    r"(?:\s*(?:[–—\-~,/&]|and)\s*\(?\s*(?:[A-Z]\.?\d+|\d+(?:\.\d+)*)\s*\)?)*)",
+    r"[\s~]*(?:\(?\s*(?:[A-Z]\.?\d+|\d+(?:\.\d+)*)\s*\)?"
+    r"(?:[\s~]*(?:[–—\-~,/&]|and)[\s~]*\(?\s*(?:[A-Z]\.?\d+|\d+(?:\.\d+)*)\s*\)?)*)",
     re.IGNORECASE,
 )
 ZH_LOCATOR_RE = re.compile(
     r"第\s*\d+(?:\.\d+)?(?:\s*[–—\-~,、]\s*\d+(?:\.\d+)?)?\s*[节章页卷期步轮跳项类篇条]"
-    r"|(?:表|图|式|公式|附录)\s*[A-Z]?\d+(?:\.\d+)*(?:\s*[–—\-~,、]\s*[A-Z]?\d+(?:\.\d+)*)*"
+    r"|(?:表|图|式|公式|附录)\s*(?:[A-Z]\.?\d+|\d+)(?:\.\d+)*(?:\s*[–—\-~,、]\s*(?:[A-Z]\.?\d+|\d+)(?:\.\d+)*)*"
 )
 ISO_DATE_RE = re.compile(r"\b(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}\b")
 YEAR_RANGE_RE = re.compile(r"\b(?:199\d|20[0-3]\d)\s*[–—\-~]\s*(?:199\d|20[0-3]\d)\b")
@@ -85,7 +85,7 @@ EN_STRUCTURAL_INT_RE = re.compile(
 # Candidate number regex (supports leading-dot decimals like .120 without breaking .. ranges)
 CAND_NUM_RE = re.compile(
     r"(?P<sign>[+\-±])?\s*"
-    r"(?P<num>(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|(?<![.\d])\.\d+(?!\.\d)))"
+    r"(?P<num>(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|(?<![A-Za-z.\d])\.\d+(?!\.\d)))"
     r"(?P<unit>\s*(?:%|pt|pts|pp|百分点|倍|×|x(?![A-Za-z0-9])|万|千|k(?![A-Za-z0-9])|K(?![A-Za-z0-9])|M(?![A-Za-z0-9])|B(?![A-Za-z0-9])|ms|s(?![A-Za-z0-9])|h(?![A-Za-z0-9])|Hz|GB|MB|cm|mm|deg|°))?"
 )
 

@@ -1,16 +1,16 @@
 {
   "source": "packages/evidence_core",
   "files": {
-    "__init__.py": "e8272b07af0eeca784a573d6d004e2de6192db6701f958fbd1899b4cbabf966c",
+    "__init__.py": "9391a325436a412a6226cc486b6c3a632d505b6e13e2158740db9c0e13a10188",
     "datapackage_v3.json": "e8842689b5d99ca1ccc30309a7dec38321003591f23fcda596b6b20753642f1d",
     "atomic_io.py": "cc17f36ee1c6e57abd6a1cf2aebbaf4796db6b026cfa8b558d4852da566ab67a",
     "bus_schema.py": "dcefa05445587252e0b3b2aaa29845fcb0b9fc2effeab661f9dce91c14994a67",
     "gbt7714.py": "73ed7fd62c5bc5cc45f5ea29977feb4ab3225e7b2aed275132ae6895067c4dc6",
     "bibtex_utils.py": "d6b43f151c0a0354c4adcc7b17d0c8f5665b53ee199f58a9d09bd652e4e2ce80",
-    "numeric_grounding.py": "5cb4dc804e1184c6437611a920d3ddebb73d5c203fcab175ded06804dcc57ea7",
-    "scholarly_api.py": "2fc8db57c6350c589a7360b83d0284d1526299be088f3d3d270cdf9bda9352eb",
+    "numeric_grounding.py": "939e703bf92c7688ab791f1ae2b0b6beb8ecb5eb3268c049ae7d3d811479cb3d",
+    "scholarly_api.py": "3209b37b5fcae007b42553e0a82f3a0005fafb51816b2c7846a3b12c06b2cb83",
     "gate_lock.py": "b37855645c1bffd0829cd3719f31766c0bed064b99173aa240af1e63cfb0546e",
     "docx_ooxml.py": "1efbfc56d94a331942dad7cb67be295f6c466373d9cfb006050265ec9c74a68b",
-    "llm_batch_runner.py": "d98dc4adb958913bb01d16e8d0b16aac8b6cdbacfa918966e38ce6444ab4ce2f"
+    "llm_batch_runner.py": "b5b920a899c706e9e83fcfd26b246ce34898421fe87fb2b4f75c9cf21a39c073"
   }
 }

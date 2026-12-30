@@ -4,7 +4,7 @@ description: "Compiles high-density academic surveys and thesis review chapters 
 license: MIT
 compatibility: "Requires Python >= 3.8 (100% stdlib-only core, zero mandatory third-party packages) and a verified v3.x evidence-lit-review project directory; optionally uses local pdflatex/xelatex + bibtex for atomic cross-page longtable compilation checks and Pandoc for OMML/three-line-table Word export."
 metadata:
-  version: "4.2.0"
+  version: "4.2.1"
   author: "overwizard ma (@verwizard)"
   short-description: "Multi-axis taxonomy DAG, notation ledger, and cross-page Survey longtable compiler"
 ---

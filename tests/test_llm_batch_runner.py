@@ -203,6 +203,87 @@ class Layer3BatchRunnerTests(unittest.TestCase):
             server.server_close()
             srv_t.join(timeout=2.0)
 
+    def test_nextgen_openai_model_omits_temperature_and_normalizes_enum_case(self) -> None:
+        seen_payloads: list[dict[str, object]] = []
+
+        class NextGenHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:  # noqa: N802
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8"))
+                seen_payloads.append(body)
+                if "temperature" in body:
+                    err = b'{"error":{"message":"Unsupported value: temperature does not support 0.0 with this model"}}'
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(err)
+                    return
+                u_txt = body["messages"][-1]["content"]
+                rid = re.search(r"\bR\d{2}\b", u_txt).group(0)
+                acc = f"{81.0 + int(rid[1:]):.2f}%"
+                row = _valid_row_payload(rid, acc)
+                row["evidence_strength"] = "Strong"
+                row["methodological_quality"] = "High"
+                row["evidence_direction"] = "Supportive"
+                row["comparison_validity"] = "Comparable"
+                resp = {
+                    "choices": [{"message": {"content": json.dumps(row)}}],
+                    "usage": {"prompt_tokens": 200, "completion_tokens": 100},
+                }
+                raw = json.dumps(resp).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(raw)
+
+        server = _ThreadedHTTPServer(("127.0.0.1", 0), NextGenHandler)
+        port = server.server_address[1]
+        srv_t = threading.Thread(target=server.serve_forever, daemon=True)
+        srv_t.start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="l3_ng_") as tmpdir:
+                proj = _seed_mini_project(Path(tmpdir), n_papers=2)
+                rc, rep = run_api_batches(
+                    proj,
+                    provider="openai",
+                    model="gpt-6.3-astra",
+                    base_url=f"http://127.0.0.1:{port}/v1",
+                    concurrency=2,
+                    reasoning_effort="high",
+                    strict_enums=True,
+                )
+                self.assertEqual(rc, 0, json.dumps(rep))
+                self.assertEqual(rep["summary"]["verified_papers"], 2)
+                self.assertEqual(rep["summary"]["self_repair_retries_triggered"], 0)
+                self.assertTrue(all("temperature" not in p for p in seen_payloads))
+                self.assertTrue(all(p.get("reasoning_effort") == "high" for p in seen_payloads))
+
+                # Also verify automatic HTTP 400 temperature fallback for custom model names
+                seen_payloads.clear()
+                proj2 = _seed_mini_project(Path(tmpdir) / "fb", n_papers=1)
+                rc2, rep2 = run_api_batches(
+                    proj2,
+                    provider="openai",
+                    model="custom-reasoning-x",
+                    base_url=f"http://127.0.0.1:{port}/v1",
+                    concurrency=1,
+                    strict_enums=True,
+                )
+                self.assertEqual(rc2, 0, json.dumps(rep2))
+                self.assertEqual(len(seen_payloads), 2)
+                self.assertIn("temperature", seen_payloads[0])
+                self.assertNotIn("temperature", seen_payloads[1])
+        finally:
+            server.shutdown()
+            server.server_close()
+            srv_t.join(timeout=2.0)
+
     def test_100_paper_crash_resume_rate_limit_and_self_repair_benchmark(self) -> None:
         import run_benchmark  # noqa: E402
 

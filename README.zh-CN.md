@@ -1,4 +1,4 @@
-# Evidence Research Skills (`v4.2.0`)
+# Evidence Research Skills (`v4.2.1`)
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md"><strong>简体中文</strong></a>
@@ -8,7 +8,7 @@
   <a href="https://github.com/verwizard/evidence-research-skills/actions/workflows/test.yml"><img src="https://github.com/verwizard/evidence-research-skills/actions/workflows/test.yml/badge.svg" alt="Tests CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Python-3.8%E2%80%933.12%20(stdlib--only)-brightgreen.svg" alt="Python 3.8-3.12 stdlib-only">
-  <img src="https://img.shields.io/badge/Agent%20Skills%20%26%20Plugins-v4.2.0-purple.svg" alt="Agent Skills v4.2.0">
+  <img src="https://img.shields.io/badge/Agent%20Skills%20%26%20Plugins-v4.2.1-purple.svg" alt="Agent Skills v4.2.1">
 </p>
 
 **`evidence-research-skills`**（由 `evidence-lit-review` 演进升级）是一套遵循开放 Agent Skills 与 Agent Plugins 1.0 规范、**核心 100% Python 标准库零强制第三方依赖**的科研反幻觉四技能旗舰套件，完整覆盖**“定向证据编译（含可选 `batch_size=1` 单篇隔离 API 跑批）→ 可证伪实验与开题立项 → CARS 反稻草人双体裁 Related Work / 国内外研究现状 → 多维正交分类 DAG / 统一符号宏 / 跨页 `longtable` 顶刊 Survey 与学位论文综述长章”**，原生适配 **Codex**、**Antigravity**、**Claude Code** 与 **Cursor / Grok Build**，同时支持按需单技能独立安装与整套插件安装。
@@ -21,7 +21,7 @@
 
 ---
 
-## 四技能完整矩阵（`v4.2.0`）
+## 四技能完整矩阵（`v4.2.1`）
 
 ```mermaid
 flowchart LR

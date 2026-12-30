@@ -54,11 +54,21 @@ def _render_outline_brief(
         )
     lines.append(f"- **Target Method / Scope**: {graph.get('target_method_title') or 'See our_method_brief.md'}")
     scan_sum = scan_rep.get("summary") or {}
+    row_bounded_n = sum(1 for r in pos_rows if str(r.get("unused_chunk_check") or "").strip() == "verified_bounded")
     lines.append(
         f"- **Pre-Gate Unused-Chunk Anti-Strawman Scan**: scanned `{scan_sum.get('record_cache_pairs_scanned', 0)}` full-text pairs -> "
         f"`{scan_sum.get('unacknowledged_contradiction_risks', 0)}` unacknowledged risks, "
-        f"`{scan_sum.get('resolved_bounded', 0)}` verified bounded nuances."
+        f"`{row_bounded_n}` verified-bounded matrix row(s) (`{scan_sum.get('resolved_bounded', 0)}` flagged uncited passage(s) explicitly bounded)."
     )
+    sub_plan = graph.get("subsection_plan") if isinstance(graph.get("subsection_plan"), list) else []
+    if sub_plan:
+        sub_titles = [
+            f"`{sp.get('axis_id', '')}` {sp.get('title_en') or sp.get('title_zh') or ''}".strip()
+            for sp in sub_plan
+            if isinstance(sp, dict)
+        ]
+        if sub_titles:
+            lines.append("- **Planned Subsections (`reasoning_graph.json`)**: " + "; ".join(sub_titles))
     lines.extend(
         [
             "",
@@ -93,7 +103,9 @@ def _render_outline_brief(
             "",
             "## 3. Researcher Confirmation",
             "",
-            "Reply in the next turn with `--choice APPROVE_OUTLINE`, a custom non-generic `--confirm-phrase`, and a brief `--human-note`.",
+            "Reply in the next turn (after at least 15 seconds) confirming approval with a custom non-generic phrase (not `ok`/`yes`) and a brief outline note. "
+            'Example: `"APPROVE_OUTLINE | Phrase: RW-CARS-LOCK-1230 | Approved four-axis CARS outline and bounded nuances"` '
+            "(maps to `--choice APPROVE_OUTLINE`, `--confirm-phrase`, `--human-note`).",
             "",
         ]
     )

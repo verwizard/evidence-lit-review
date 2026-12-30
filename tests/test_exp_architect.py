@@ -210,7 +210,9 @@ class ExpArchitectTests(unittest.TestCase):
                 return 404, None, "not_found"
 
             buf_nov = io.StringIO()
-            with mock.patch.object(scholarly_api, "http_get_text", side_effect=fake_http), redirect_stdout(buf_nov):
+            with mock.patch.object(scholarly_api, "ARXIV_MIN_INTERVAL_SEC", 0.0), mock.patch.object(
+                scholarly_api, "http_get_text", side_effect=fake_http
+            ), redirect_stdout(buf_nov):
                 rc_nov = novelty_probe.main([str(proj), "--cutoff-date", "2026-12-25"])
             self.assertEqual(rc_nov, 0, buf_nov.getvalue())
             out = json.loads(buf_nov.getvalue())
@@ -218,9 +220,12 @@ class ExpArchitectTests(unittest.TestCase):
             self.assertEqual(h01_summary["worst_external_collision_level"], 1)
             self.assertTrue(h01_summary["pivot_required"])
 
-            # Re-prepare and re-approve H01 without differentiation_note -> exp_plan_lint MUST block Level 1 scoop!
+            # Re-prepare and verify degraded-recall warning banner appears in gate1_candidates.md
             with redirect_stdout(io.StringIO()):
                 gate.main([str(proj), "--action", "prepare", "--gate", "exp_gate1"])
+            brief_txt = (proj / "exp_plan" / "gate1_candidates.md").read_text(encoding="utf-8")
+            self.assertIn("Degraded Live Anti-Scoop Recall", brief_txt)
+            self.assertIn("## Researcher Confirmation", brief_txt)
             prep_p = proj / ".evidence_state" / "gate_prep_exp_gate1.json"
             prep_obj = json.loads(prep_p.read_text(encoding="utf-8"))
             prep_obj["prepared_at_epoch"] = round(float(prep_obj["prepared_at_epoch"]) - 20.0, 3)

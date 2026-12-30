@@ -4,6 +4,14 @@ All notable changes to `evidence-research-skills` (evolved from `evidence-lit-re
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.2.1] - 2026-12-30
+
+### Fixed
+- **Next-generation OpenAI API compatibility, `--reasoning-effort` support & 1-shot extraction hardening (`packages/evidence_core/llm_batch_runner.py`, `plan_extract_batches.py`)**: Added `--reasoning-effort low|medium|high|xhigh` (included in SQLite cache keys with automatic HTTP 400 fallback), automatically omitted `temperature: 0.0` for `o1`/`o3`/`o4`/`gpt-5*`/`gpt-6*` models, case-normalized controlled enum fields before validation, and clarified full-text `evidence_strength` / `evidence_checked` rules in the stable system prefix.
+- **Locator regex false positives (`packages/evidence_core/numeric_grounding.py`)**: Support LaTeX non-breaking ties (`Appendix~D.1`, `Sec.~4.2`) in `EN_LOCATOR_RE`, dotted appendix/table references (`附录 D.1`) in `ZH_LOCATOR_RE`, and letter-preceded boundaries in `CAND_NUM_RE` so tokens like `D.1` never emit spurious `.1` grounding errors.
+- **Polite arXiv rate-limiting & progress visibility (`packages/evidence_core/scholarly_api.py`, `skills/evidence-exp-architect/scripts/novelty_probe.py`)**: Enforce 3-second per-host spacing on `export.arxiv.org`, trim `AND` query clauses to top 4 distinctive terms, and stream per-claim progress lines to `stderr`.
+- **HITL gate review brief safety & UX polish (`skills/*/scripts/gate.py`, `survey_lint.py`)**: Render a prominent `> [!WARNING]` degraded-recall banner in `gate1_candidates.md` whenever `novelty_audit.json` contains API warnings; add plain-language confirmation examples and `>= 15s` cooldown hints across all 3 gate briefs; accurately count `verified_bounded` rows and list `reasoning_graph.json` subsections in `gate_outline_review.md`; remove backticks around rendered math in `gate_architecture_review.md`; and include `docx_verify_xml` summary counts in `survey_lint_report.json`.
+
 ## [4.2.0] - 2026-12-27
 
 ### Added

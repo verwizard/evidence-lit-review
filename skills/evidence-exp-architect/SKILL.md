@@ -4,7 +4,7 @@ description: "Designs falsifiable research hypotheses, anti-scoop novelty checks
 license: MIT
 compatibility: "Requires Python >= 3.8 (100% stdlib-only, zero mandatory third-party packages) and a verified v3.x evidence-lit-review project directory for read-only bus consumption, ClaimNov dual-window anti-scoop probing, SHA-256 HITL cooldown gate locks, log-hash binding, and Fail-Closed linting."
 metadata:
-  version: "4.2.0"
+  version: "4.2.1"
   author: "overwizard ma (@verwizard)"
   short-description: "Evidence-grounded experiment design, anti-scoop check, and 48h MVE preregistration"
 ---

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 SUITE_NAME = "evidence-research-skills"
-SUITE_VERSION = "4.2.0"
+SUITE_VERSION = "4.2.1"
 BUS_SCHEMA_VERSION = "3.0"
 BUS_SCHEMA_COMPAT = ">=3.0,<4.0"
 

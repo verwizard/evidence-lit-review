@@ -33,16 +33,33 @@ def _render_gate1_brief(
     novelty: dict[str, object],
 ) -> str:
     nov_by_id = {str(c.get("candidate_id")): c for c in (novelty.get("candidates") or []) if isinstance(c, dict)}
+    nov_warnings = [str(w) for w in (novelty.get("warnings") or []) if str(w).strip()]
     lines = [
         "# Gate 1 Contrastive Candidate Review (`exp_gate1`)",
         "",
         "Review the evidence-anchored hypotheses and live dual-window anti-scoop findings below. "
         "Approving Gate 1 only authorizes generating paper experimental blueprints and blank preregistration tables in `exp_plan/` (no training or GPU code is executed). "
-        "Select one candidate and provide your custom confirmation phrase, hardware envelope, and execution note in the next turn.",
+        "Select one candidate and provide your custom confirmation phrase, hardware envelope, calendar-day budget (`--max-days`), and execution note in the next turn.",
         "",
-        "| ID | Orthogonality Level | Mechanism Class | ClaimNov Score | Worst External Collision | 48h MVE Sketch | Full Compute |",
-        "|---|---|---|---|---|---|---|",
     ]
+    if nov_warnings:
+        lines.extend(
+            [
+                "> [!WARNING]",
+                f"> **Degraded Live Anti-Scoop Recall ({len(nov_warnings)} API warning(s))**: "
+                "One or more external novelty queries encountered rate limiting or network errors. "
+                "High ClaimNov scores below may reflect incomplete recent-window coverage; inspect `exp_plan/novelty_audit.json` or re-run `novelty_probe.py` before final commitment.",
+            ]
+        )
+        for w in nov_warnings[:5]:
+            lines.append(f"> - `{w}`")
+        lines.append("")
+    lines.extend(
+        [
+            "| ID | Orthogonality Level | Mechanism Class | ClaimNov Score | Worst External Collision | 48h MVE Sketch | Full Compute |",
+            "|---|---|---|---|---|---|---|",
+        ]
+    )
     for cand in candidates:
         cid = str(cand.get("candidate_id") or "")
         nov = nov_by_id.get(cid, {})
@@ -106,6 +123,18 @@ def _render_gate1_brief(
         lines.append(f"- **Primary Failure Risk**: {cand.get('primary_risk', '')}")
         lines.append("")
 
+    cand_list = ", ".join(f"`{c.get('candidate_id')}`" for c in candidates if isinstance(c, dict) and c.get("candidate_id"))
+    lines.extend(
+        [
+            "## Researcher Confirmation",
+            "",
+            f"Reply in the next turn (after reviewing for at least 15 seconds) with your chosen candidate ({cand_list}), "
+            "a custom non-generic confirmation phrase (not `ok`/`yes`), your GPU envelope, calendar-day budget (`--max-days`), and a brief decision rationale. "
+            'Example: `"Choose H01 | Phrase: P001-PLAN-ONLY-1230 | 1xRTX4060Ti-16GB | 45 days | Paper-only MVE blueprint first"` '
+            "(maps to `--choice`, `--confirm-phrase`, `--gpus`, `--max-days`, `--human-note`).",
+            "",
+        ]
+    )
     return "\n".join(lines).rstrip() + "\n"
 
 

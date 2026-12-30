@@ -1,4 +1,4 @@
-# Evidence Research Skills (`v4.2.0`)
+# Evidence Research Skills (`v4.2.1`)
 
 <p align="center">
   <a href="README.md"><strong>English</strong></a> · <a href="README.zh-CN.md">简体中文</a>
@@ -8,7 +8,7 @@
   <a href="https://github.com/verwizard/evidence-research-skills/actions/workflows/test.yml"><img src="https://github.com/verwizard/evidence-research-skills/actions/workflows/test.yml/badge.svg" alt="Tests CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Python-3.8%E2%80%933.12%20(stdlib--only)-brightgreen.svg" alt="Python 3.8-3.12 stdlib-only">
-  <img src="https://img.shields.io/badge/Agent%20Skills%20%26%20Plugins-v4.2.0-purple.svg" alt="Agent Skills v4.2.0">
+  <img src="https://img.shields.io/badge/Agent%20Skills%20%26%20Plugins-v4.2.1-purple.svg" alt="Agent Skills v4.2.1">
 </p>
 
 **`evidence-research-skills`** (evolved from `evidence-lit-review`) is an open-standard, **100% Python standard-library** Agent Skill suite for **anti-hallucination literature synthesis, falsifiable experiment design, CARS anti-strawman Related Work compilation, and multi-axis Survey architecture**. It runs natively across **Codex**, **Antigravity**, **Claude Code**, and **Cursor / Grok Build**, supporting both single-skill standalone installation and full plugin installation.

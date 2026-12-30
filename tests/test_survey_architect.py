@@ -254,6 +254,11 @@ class SurveyArchitectSkillTests(unittest.TestCase):
         self.assertIn(1.81, vals)
         self.assertNotIn(740.0, vals)
 
+        # LaTeX non-breaking tie (Appendix~D.1) and Chinese dotted appendix (附录 D.1) must not emit spurious .1
+        loc_cands = extract_candidate_numbers("See Appendix~D.1 and Sec.~4.2 plus 附录 D.1 (accuracy 62.62%).")
+        loc_vals = [c.value for c in loc_cands]
+        self.assertEqual(loc_vals, [62.62])
+
 
 if __name__ == "__main__":
     unittest.main()

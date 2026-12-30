@@ -284,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     table_tex_text = read_text_with_fallback(table_tex_path) if table_tex_path.is_file() else None
     md_text = read_text_with_fallback(md_path) if md_path.is_file() else None
 
+    docx_verify_summary: dict[str, object] | None = None
     if args.export_docx and not args.blind_audit and eff_mode in {"zh-survey", "both"}:
         rc_dx, rep_dx = export_markdown_to_thesis_docx(
             project,
@@ -296,8 +297,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         if rc_dx != 0:
             add_issue("error", "survey/survey_zh.docx", f"DOCX export failed: {rep_dx}")
+        elif isinstance(rep_dx.get("verify_xml"), dict):
+            docx_verify_summary = dict(rep_dx["verify_xml"])
     elif args.verify_xml and docx_path.is_file():
         v_res = verify_docx_ooxml(docx_path)
+        docx_verify_summary = dict(v_res)
         if v_res.get("status") != "pass":
             add_issue("error", "survey/survey_zh.docx", f"OOXML verification failed: {v_res.get('errors')}")
 
@@ -503,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
             "cited_unique_records": len(cited_records_union),
             "taxonomy_leaves": tax_rep["summary"]["leaf_count"],
             "survey_architecture_gate_verified": gate_verified,
+            **({"docx_verify_xml": docx_verify_summary} if docx_verify_summary is not None else {}),
         },
         "issues": issues,
         "artifact_hashes": artifact_hashes,

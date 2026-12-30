@@ -1,6 +1,6 @@
 {
   "skill_name": "evidence-survey-architect",
-  "version": "4.2.0",
+  "version": "4.2.1",
   "trigger_evals": [
     {"id": "T01", "lang": "en", "category": "positive", "should_trigger": true, "query": "Use $evidence-survey-architect on our verified evidence-lit-review project to construct a multi-axis taxonomy DAG, lock notation.tex, and compile a cross-page LaTeX longtable survey."},
     {"id": "T02", "lang": "en", "category": "positive", "should_trigger": true, "query": "Compile a comprehensive Survey article from our 60-study verified evidence bus with 100% mutually-exclusive taxonomy leaf coverage and unified math macros."},

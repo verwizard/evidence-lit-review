@@ -1,4 +1,4 @@
-# Public Regression Benchmark Scorecard v1.0 (`evidence-research-skills v4.2.0`)
+# Public Regression Benchmark Scorecard v1.0 (`evidence-research-skills v4.2.1`)
 
 This deterministic, zero-API-cost (`\$0`) regression scorecard is generated reproducibly by `python -I tools/run_benchmark.py --papers 100` using 100% Python standard-library harnesses.
 

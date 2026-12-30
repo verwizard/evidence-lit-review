@@ -1,6 +1,6 @@
 {
   "suite_name": "evidence-research-skills",
-  "version": "4.2.0",
+  "version": "4.2.1",
   "bus_schema_version": "3.0",
   "bus_schema_compat": ">=3.0,<4.0",
   "description": "Stdlib-only, anti-hallucination academic research skill suite: traceable literature synthesis & single-paper batch API extraction (evidence-lit-review), falsifiable experiment & proposal design (evidence-exp-architect), CARS anti-strawman Related Work compilation (evidence-related-work), and multi-axis taxonomy/notation/longtable Survey architecture (evidence-survey-architect).",

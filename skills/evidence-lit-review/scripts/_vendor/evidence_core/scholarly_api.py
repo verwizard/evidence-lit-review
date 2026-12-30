@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -28,6 +29,9 @@ except ImportError:  # pragma: no cover
     from bus_schema import extract_arxiv_and_openreview, fold_doi  # type: ignore
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
+ARXIV_MIN_INTERVAL_SEC = 3.0
+_ARXIV_RATE_LOCK = threading.Lock()
+_LAST_ARXIV_TS = 0.0
 OPENREVIEW_API2_SEARCH_URL = "https://api2.openreview.net/notes/search"
 OPENALEX_WORKS_URL = "https://api.openalex.org/works"
 CROSSREF_WORKS_URL = "https://api.crossref.org/works"
@@ -146,10 +150,11 @@ def search_arxiv_window(
     headers: dict[str, str] | None = None,
     timeout: float = 20.0,
 ) -> tuple[list[dict[str, object]], str | None]:
+    global _LAST_ARXIV_TS
     terms = [tok for tok in re.findall(r'[A-Za-z0-9\-]+|"[^"]+"', query) if tok.lower() not in STOPWORDS]
     if not terms:
         terms = [query.strip()]
-    q_expr = " AND ".join(f"all:{t}" for t in terms[:7])
+    q_expr = " AND ".join(f"all:{t}" for t in terms[:4])
     start_stamp = start_date.strftime("%Y%m%d") + "0000"
     end_stamp = end_date.strftime("%Y%m%d") + "2359"
     full_search = f"({q_expr}) AND submittedDate:[{start_stamp} TO {end_stamp}]"
@@ -161,7 +166,15 @@ def search_arxiv_window(
         "sortOrder": "descending",
     }
     url = f"{ARXIV_API_URL}?{urllib.parse.urlencode(params)}"
-    status, body, err = http_get_text(url, headers=headers, timeout=timeout)
+    if ARXIV_MIN_INTERVAL_SEC > 0:
+        with _ARXIV_RATE_LOCK:
+            now = time.monotonic()
+            if _LAST_ARXIV_TS > 0.0:
+                wait_s = ARXIV_MIN_INTERVAL_SEC - (now - _LAST_ARXIV_TS)
+                if wait_s > 0:
+                    time.sleep(wait_s)
+            _LAST_ARXIV_TS = time.monotonic()
+    status, body, err = http_get_text(url, headers=headers, timeout=timeout, max_retries=1)
     if err or not body or status != 200:
         return [], err or f"HTTP {status}"
     try:

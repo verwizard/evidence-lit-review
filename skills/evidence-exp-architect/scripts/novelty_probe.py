@@ -256,6 +256,7 @@ def main(argv: list[str] | None = None) -> int:
                     recent_queried_sources.extend(["arXiv(fixture)", "OpenReview(fixture)"])
                     broad_queried_sources.extend(["OpenAlex(fixture)"])
                 else:
+                    print(f"[novelty_probe] {cid} ({dim}): probing '{q[:60]}'", file=sys.stderr, flush=True)
                     ax_hits, ax_err = search_arxiv_window(
                         q,
                         start_date=recent_start,

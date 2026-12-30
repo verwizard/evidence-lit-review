@@ -279,20 +279,26 @@ def run_batch_api_stress_benchmark(num_papers: int = 100) -> dict[str, object]:
 
                 # Outage simulation in Pass 1 for papers R047..RN
                 if outage_after_46["active"] and idx_num > 46:
+                    err_b = b'{"error": "simulated network outage after paper 46"}'
                     self.send_response(503)
                     self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err_b)))
+                    self.send_header("Connection", "close")
                     self.end_headers()
-                    self.wfile.write(b'{"error": "simulated network outage after paper 46"}')
+                    self.wfile.write(err_b)
                     return
 
                 # Every 10th paper triggers HTTP 429 on its very first call
                 if idx_num % 10 == 0 and prev_calls == 0:
                     rate_limit_429_injected["count"] += 1
+                    err_429 = b'{"error": "rate limit"}'
                     self.send_response(429)
                     self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err_429)))
                     self.send_header("Retry-After", "0.01")
+                    self.send_header("Connection", "close")
                     self.end_headers()
-                    self.wfile.write(b'{"error": "rate limit"}')
+                    self.wfile.write(err_429)
                     return
 
                 # Every 20th paper returns an ungrounded 99.99% metric until deterministic repair prompt arrives
@@ -337,6 +343,7 @@ def run_batch_api_stress_benchmark(num_papers: int = 100) -> dict[str, object]:
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(raw)
 
@@ -431,6 +438,7 @@ def run_batch_api_stress_benchmark(num_papers: int = 100) -> dict[str, object]:
         finally:
             server.shutdown()
             server.server_close()
+            srv_thread.join(timeout=2.0)
 
         expected_cached = min(46, num_papers)
         ok = (

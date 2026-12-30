@@ -11,6 +11,6 @@
     "scholarly_api.py": "2fc8db57c6350c589a7360b83d0284d1526299be088f3d3d270cdf9bda9352eb",
     "gate_lock.py": "b37855645c1bffd0829cd3719f31766c0bed064b99173aa240af1e63cfb0546e",
     "docx_ooxml.py": "1efbfc56d94a331942dad7cb67be295f6c466373d9cfb006050265ec9c74a68b",
-    "llm_batch_runner.py": "11f89aba5817ae14f98a525a759ff4dbc2046f920cf979b4d29340feaa4b4f60"
+    "llm_batch_runner.py": "d98dc4adb958913bb01d16e8d0b16aac8b6cdbacfa918966e38ce6444ab4ce2f"
   }
 }

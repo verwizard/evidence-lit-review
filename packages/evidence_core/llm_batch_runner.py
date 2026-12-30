@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import json
 import math
 import os
@@ -464,7 +465,7 @@ class SQLiteBatchCache:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        with sqlite3.connect(str(self.db_path)) as conn:
+        with self._lock, contextlib.closing(sqlite3.connect(str(self.db_path), timeout=30.0)) as conn:
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute(
                 """
@@ -488,13 +489,14 @@ class SQLiteBatchCache:
             conn.commit()
 
     def get_verified(self, cache_key: str) -> dict[str, object] | None:
-        with self._lock, sqlite3.connect(str(self.db_path)) as conn:
+        with self._lock, contextlib.closing(sqlite3.connect(str(self.db_path), timeout=30.0)) as conn:
             cur = conn.execute(
                 "SELECT record_id, status, row_json, grounding_json, prompt_tokens, completion_tokens, cached_tokens, attempts, latency_ms "
                 "FROM extractions WHERE cache_key = ? AND status = 'verified'",
                 (cache_key,),
             )
             row = cur.fetchone()
+            cur.close()
         if not row:
             return None
         return {
@@ -527,7 +529,7 @@ class SQLiteBatchCache:
         latency_ms: int,
     ) -> None:
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        with self._lock, sqlite3.connect(str(self.db_path)) as conn:
+        with self._lock, contextlib.closing(sqlite3.connect(str(self.db_path), timeout=30.0)) as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO extractions (

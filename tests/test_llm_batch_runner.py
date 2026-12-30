@@ -159,12 +159,15 @@ class Layer3BatchRunnerTests(unittest.TestCase):
                 raw = json.dumps(resp).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(raw)
 
         server = _ThreadedHTTPServer(("127.0.0.1", 0), TriProtocolHandler)
         port = server.server_address[1]
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        srv_t = threading.Thread(target=server.serve_forever, daemon=True)
+        srv_t.start()
         try:
             with tempfile.TemporaryDirectory(prefix="l3_tri_") as tmpdir:
                 # 1. Gemini native wire format succeeds cleanly
@@ -198,6 +201,7 @@ class Layer3BatchRunnerTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+            srv_t.join(timeout=2.0)
 
     def test_100_paper_crash_resume_rate_limit_and_self_repair_benchmark(self) -> None:
         import run_benchmark  # noqa: E402

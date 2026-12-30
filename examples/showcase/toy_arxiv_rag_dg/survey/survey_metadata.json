@@ -1,0 +1,37 @@
+{
+  "skill": "evidence-survey-architect",
+  "skill_version": "4.2.0",
+  "bus_schema_version": "3.0",
+  "created_date": "2026-12-27",
+  "mode": "both",
+  "keep_studies_count": 4,
+  "primary_leaves_seeded": 2,
+  "ai_assistance_disclosure": {
+    "standard": "Cochrane RAISE 2026 / PRISMA-AI",
+    "model_or_agent": "showcase-fixture-agent",
+    "disclosure_date": "2026-12-27",
+    "assisted_stages": [
+      "search",
+      "screening",
+      "extraction",
+      "synthesis",
+      "drafting"
+    ],
+    "scope": "literature search, two-stage screening, structured extraction, synthesis drafting, and deterministic verification",
+    "verification_tools_run": [
+      "gate.py:prepare",
+      "gate.py:approve:survey_architecture",
+      "compile_master_table.py",
+      "survey_lint.py"
+    ],
+    "human_verification_status": "pending",
+    "retention_policy": "Retain search_log.csv, verification reports, and prompts/outputs for >=5 years.",
+    "disclosure_note": "AI-assisted evidence synthesis aligned with Cochrane RAISE 2026 and emerging PRISMA-AI guidance; human researcher retains final accountability for study eligibility, full-text verification, and synthesis claims.",
+    "scope_used": [
+      "multi_axis_taxonomy_dag_construction",
+      "discourse_notation_ledger_alignment",
+      "cross_page_master_table_compilation",
+      "dual_genre_survey_synthesis"
+    ]
+  }
+}

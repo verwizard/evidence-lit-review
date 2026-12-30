@@ -1,9 +1,9 @@
 {
   "suite_name": "evidence-research-skills",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "bus_schema_version": "3.0",
   "bus_schema_compat": ">=3.0,<4.0",
-  "description": "Stdlib-only, anti-hallucination academic research skill suite: traceable literature synthesis (evidence-lit-review), falsifiable experiment & proposal design (evidence-exp-architect), and CARS anti-strawman dual-genre Related Work compilation (evidence-related-work).",
+  "description": "Stdlib-only, anti-hallucination academic research skill suite: traceable literature synthesis & single-paper batch API extraction (evidence-lit-review), falsifiable experiment & proposal design (evidence-exp-architect), CARS anti-strawman Related Work compilation (evidence-related-work), and multi-axis taxonomy/notation/longtable Survey architecture (evidence-survey-architect).",
   "author": "overwizard ma",
   "github_handle": "verwizard",
   "license": "MIT",
@@ -14,6 +14,7 @@
     "literature-review",
     "experiment-design",
     "related-work",
+    "survey-compiler",
     "domain-generalization",
     "preregistration",
     "anti-hallucination",
@@ -38,6 +39,12 @@
       "path": "skills/evidence-related-work",
       "display_name": "Evidence Related Work",
       "short_description": "CARS positioning, anti-strawman scanning, and dual-genre Related Work compiler"
+    },
+    {
+      "name": "evidence-survey-architect",
+      "path": "skills/evidence-survey-architect",
+      "display_name": "Evidence Survey Architect",
+      "short_description": "Multi-axis taxonomy DAG, notation ledger, and cross-page Survey longtable compiler"
     }
   ]
 }

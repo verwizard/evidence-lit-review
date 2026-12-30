@@ -14,16 +14,19 @@ from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
-_SCRIPT_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPT_DIR)
+_SCRIPT_DIR_PATH = Path(__file__).resolve().parent
+for _p in (str(_SCRIPT_DIR_PATH / "_vendor"), str(_SCRIPT_DIR_PATH)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 try:
     from atomic_io import atomic_write_json, atomic_write_text, read_csv_rows
+    from evidence_core.llm_batch_runner import run_api_batches
     from schema import CSV_SCHEMAS, ENUM_SCHEMAS, record_verification_tool
     from upsert_records import parse_input_records, upsert_table
 except ImportError:  # pragma: no cover
     from .atomic_io import atomic_write_json, atomic_write_text, read_csv_rows
+    from evidence_core.llm_batch_runner import run_api_batches
     from .schema import CSV_SCHEMAS, ENUM_SCHEMAS, record_verification_tool
     from .upsert_records import parse_input_records, upsert_table
 
@@ -586,6 +589,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("project_dir", help="Path to the evidence-lit-review project directory")
     mode_group = parser.add_mutually_exclusive_group(required=True)
     mode_group.add_argument("--plan", action="store_true", help="Map stage: split kept papers into balanced 3-5 paper batch briefs")
+    mode_group.add_argument("--run-api", action="store_true", help="Layer-3 single-paper isolated (batch_size=1) HTTP API runner with SQLite crash-resume")
     mode_group.add_argument("--merge", action="store_true", help="Reduce stage: upsert batch_*_evidence.json into evidence_table.csv and run drift audit")
     mode_group.add_argument("--audit-only", action="store_true", help="Run the 5 cross-batch drift checks without writing CSV")
 
@@ -596,9 +600,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="With --plan, only include kept records lacking method/key_findings in evidence_table.csv",
     )
-    parser.add_argument("--strict-enums", action="store_true", help="With --merge, fail on invalid controlled-vocabulary enums")
+    parser.add_argument("--strict-enums", action="store_true", help="With --merge or --run-api, fail on invalid controlled-vocabulary enums or ungrounded metrics")
     parser.add_argument("--dry-run", action="store_true", help="With --merge, validate without modifying evidence_table.csv")
     parser.add_argument("--output-dir", default=None, help="Batch directory (default: <project_dir>/_batches)")
+    parser.add_argument("--provider", choices=("auto", "openai", "gemini", "anthropic"), default="auto", help="With --run-api, wire protocol adapter (default: auto)")
+    parser.add_argument("--model", default="", help="With --run-api, model identifier (or set EVIDENCE_LLM_MODEL)")
+    parser.add_argument("--base-url", default="", help="With --run-api, override API base URL (defaults to OPENAI_BASE_URL / provider endpoint)")
+    parser.add_argument("--api-key-env", default="", help="With --run-api, environment variable holding API key (default: OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY)")
+    parser.add_argument("--concurrency", type=int, default=4, help="With --run-api, concurrent single-paper workers (default: 4)")
+    parser.add_argument("--max-papers", type=int, default=0, help="With --run-api, hard cap on uncached API calls (0 = unlimited)")
+    parser.add_argument("--dry-run-cost", action="store_true", help="With --run-api, estimate SQLite cache hits and tokens with zero network calls")
+    parser.add_argument("--max-chars-per-paper", type=int, default=48000, help="With --run-api, max UTF-8 chars per isolated single-paper prompt (default: 48000)")
+    parser.add_argument("--timeout", type=float, default=90.0, help="With --run-api, per-request HTTP timeout in seconds (default: 90)")
+    parser.add_argument("--cache-db", default=None, help="With --run-api, custom SQLite checkpoint cache path (default: <batches_dir>/api_cache.sqlite3)")
     args = parser.parse_args(argv)
 
     project = Path(args.project_dir).expanduser().resolve()
@@ -616,6 +630,28 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return 0
+
+    if args.run_api:
+        cache_db = Path(args.cache_db).expanduser().resolve() if args.cache_db else None
+        rc, ledger = run_api_batches(
+            project,
+            batches_dir=batches_dir,
+            provider=args.provider,
+            model=args.model,
+            base_url=args.base_url,
+            api_key_env=args.api_key_env,
+            concurrency=args.concurrency,
+            max_papers=args.max_papers,
+            dry_run_cost=args.dry_run_cost,
+            max_chars_per_paper=args.max_chars_per_paper,
+            timeout=args.timeout,
+            cache_db_path=cache_db,
+            strict_enums=args.strict_enums,
+        )
+        if rc == 0 and not args.dry_run_cost:
+            record_verification_tool(project / "metadata.json", "plan_extract_batches.py:--run-api")
+        print(json.dumps(ledger, ensure_ascii=False, indent=2))
+        return rc
 
     if args.merge:
         rc, result = merge_batches(

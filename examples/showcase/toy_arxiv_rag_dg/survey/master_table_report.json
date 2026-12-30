@@ -1,0 +1,21 @@
+{
+  "project_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg",
+  "status": "pass",
+  "rows_compiled": 4,
+  "columns_compiled": 6,
+  "emitted_bib_entries": 4,
+  "orphan_bib_entries": 0,
+  "output_tex": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg\\survey\\master_comparison_table.tex",
+  "output_md": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg\\survey\\master_comparison_table_zh.md",
+  "output_bib": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg\\survey\\survey.bib",
+  "standalone_tex": "",
+  "compile_check": {
+    "status": "pass",
+    "engine": "pdflatex.exe",
+    "target_compiled": "survey.tex",
+    "has_cjk": false,
+    "pdf_built": true,
+    "errors": [],
+    "overfull_gt_10pt": []
+  }
+}

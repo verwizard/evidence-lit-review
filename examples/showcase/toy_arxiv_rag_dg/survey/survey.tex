@@ -1,0 +1,23 @@
+\input{notation.tex}
+
+\section{Scope and Multi-Axis Taxonomy}
+\label{sec:survey_taxonomy}
+
+Zero-target post-training optimization for out-of-distribution (OOD) generalization partitions our verified four-study corpus evenly ($\NodeDensity(\mathrm{L01}) = 0.50$, $\NodeDensity(\mathrm{L02}) = 0.50$) across shared-basin weight averaging~\cite{Wortsman2022ModelSoups,Rame2022DiWA} and source-only checkpoint selection~\cite{Efthymiadis2025ShiftVal,Liu2026ReliabilitySelect}.
+Table~\ref{tab:survey_master_comparison} compiles all included studies across our primary leaves and orthogonal comparison axes.
+
+\input{master_comparison_table.tex}
+
+\section{Unified Formulation and Cross-Paradigm Synthesis}
+\label{sec:survey_synthesis}
+
+Under shared pretrained linear-mode-connectivity basins, greedy model soups raise ImageNet accuracy from $80.38\%$ to $81.03\%$ ($+0.65\,\mathrm{pp}$) at $O(1)$ inference latency without improving expected calibration error ($\CalErr$)~\cite{Wortsman2022ModelSoups}, while diverse weight averaging (DiWA) with shared linear-probe head initialization improves mean DomainBed accuracy from $65.9\%$ to $67.5\%$ ($+1.6\,\mathrm{pp}$)~\cite{Rame2022DiWA}.
+When BatchNorm running statistics remain unfrozen on OfficeHome, however, uncalibrated weight averaging drops to $48.36\%$ accuracy unless source-domain statistics are recalibrated, restoring $62.62\%$ accuracy and $1.95\%$ $\CalErr$~\cite{Liu2026ReliabilitySelect}.
+
+Along the selection axis, standard source validation exhibits weak rank correlation ($\RankCorr \in [-0.20, 0.22]$) across $4{,}500$ single-source runs, whereas disjoint shift-crafted validation (VA+TCV) restores $\RankCorr \in [0.74, 0.86]$ and recovers $98.2\%$ of oracle accuracy~\cite{Efthymiadis2025ShiftVal}.
+Conversely, unconstrained source reliability selection collapses to initialization step~$0$ in $95.6\%$ of runs, and accuracy-constrained selection ($60.97\%$ accuracy, $2.36\%$ $\CalErr$) still trails BN-recalibrated weight averaging~\cite{Liu2026ReliabilitySelect}.
+
+\section{Open Challenges and Future Directions}
+\label{sec:survey_challenges}
+
+All four studies evaluate discrete classification benchmarks~\cite{Wortsman2022ModelSoups,Rame2022DiWA,Efthymiadis2025ShiftVal,Liu2026ReliabilitySelect}, leaving continuous geometric regression, subgroup shift stratification, and joint selection-before-averaging coupled with BN recalibration as primary open directions.

@@ -1,0 +1,59 @@
+{
+  "project_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg",
+  "audit_mode": "standard",
+  "mode": "both",
+  "gbt_profile": "2025",
+  "status": "pass",
+  "summary": {
+    "errors": 0,
+    "warnings": 0,
+    "primary_coverage_ratio": 1.0,
+    "macros_checked": 3,
+    "notation_drifts": 0,
+    "numbers_checked": 40,
+    "numbers_grounded": 40,
+    "numbers_ungrounded": 0
+  },
+  "checks": {
+    "keep_studies": 4,
+    "cited_unique_records": 4,
+    "taxonomy_leaves": 2,
+    "survey_architecture_gate_verified": true
+  },
+  "issues": [],
+  "artifact_hashes": {
+    "survey/survey_metadata.json": "4aca591f0f6f9747db5979b327022bb3fb44cf0564b0e421514b045b9858a9c1",
+    "survey/taxonomy_dag.json": "848a376e65af6d3f04fb931ec21e520e8a6661f51d1578f949640a2ff1075d55",
+    "survey/paper_taxonomy_map.csv": "6107495d44915cc0368e5737cbbbcbe0d99294f9c38db38472da6948a576fd66",
+    "survey/notation_registry.json": "949822498faa255e35656347ba12a67f9e0ec3db29f95fda1225775675229d62",
+    "survey/notation.tex": "1221cbccf5f642e4942c96e678e4666eae6b1e12365278fef9b2d275a6194e62",
+    "survey/master_table_spec.json": "03b04bd58a2235c896b3357c5df06b617cf107caf141df45559feae032b8e061",
+    "survey/gate_architecture_review.md": "f819166ff9d1b6ec79664f623ba9b4363674dcd9e5d06b3ba37e84d3437abcac",
+    "survey/gates/survey_architecture.approval.json": "4846b8e86145fe5cbfb993dadd33fbc17ebc72499e03d4596eddb53ee162d7aa",
+    "survey/master_comparison_table.tex": "25f7abd8dc4ab1e30530a289e3b109fa78755b12b461e6288511d4c1aebcf5b2",
+    "survey/master_comparison_table_zh.md": "01b9bcab28e81b8a3fa1266e7cc2b5aa5d69f5f52c91d4b96d4fb078c7f737c9",
+    "survey/survey.tex": "66e7de642412f2e6ba093296717f498a37f096d38f32c09a6c93f40385335bc5",
+    "survey/survey.bib": "f2240f962764f1404637ef8b0c61c817e183d66a8988bd1d2bd41b8496c63f16",
+    "survey/survey_zh.md": "a7b6e2dbfcabb50f07b1e9eaa73a4d410ddaa97f55e5dd10618a27028b11af27"
+  },
+  "upstream_bound_hashes": {
+    "metadata.json": "337b5ca41cc09033e24ad9e6e32204ad588bbb7cda9add25ded14ddd7a39e4b5",
+    "datapackage.json": "d9caf0ebfd1240d1174bd9e1c6e567ab654c8358f9cab4772ac9bead71bc08a8",
+    "screening.csv": "05851c06d7ec48893ce6e6831ee1c789f2c5439f113e6e74b3fa3a513215e601",
+    "evidence_table.csv": "129e5e68ce4a7c45758dd922688b22ded7e6aa6e4bc6974a3ae8364ddfa2dbe9",
+    "reference_map.csv": "f45c2246ca7fcb8cca1e3b6fed38d06985dc9e8384c2f471e76744dc72a6eedf",
+    "claim_registry.csv": "bf0acbd5e92bd4353dfe22ca89df8e90aba3ffd98d880c7569c1a40f1ce291df",
+    "search_log.csv": "ec8bad104eff2a07d587dcd0bdf6f4d909cbfe5d4581b13332053198e7b2f545",
+    "comparison_matrix.csv": "3a8d5f9aa1709b7da527d76264eb50230cdba6f1b400732387fa286ccb39a104",
+    "conflict_matrix.csv": "d63e49507a6c7c88788bfa3f2dfd6db67dd545b482671a00422a04e7d505dbcc",
+    "evidence_matrix_by_route.csv": "2132dc74c8d8c8f89506551f657209fe69055e5f28c53c604003a708c9bd0968",
+    "coverage_audit.csv": "e668783e0fa65c2f191f88be5560b5242ed42852130acc50f78b3258d2b0c5d9",
+    "bibliometrics.csv": "b15a2fe64fd2db378ed62d8c6a2b52041478318b19686db5e9345562fbd068fd",
+    "survey/taxonomy_dag.json": "848a376e65af6d3f04fb931ec21e520e8a6661f51d1578f949640a2ff1075d55",
+    "survey/paper_taxonomy_map.csv": "6107495d44915cc0368e5737cbbbcbe0d99294f9c38db38472da6948a576fd66",
+    "survey/notation_registry.json": "949822498faa255e35656347ba12a67f9e0ec3db29f95fda1225775675229d62",
+    "survey/notation.tex": "1221cbccf5f642e4942c96e678e4666eae6b1e12365278fef9b2d275a6194e62",
+    "survey/master_table_spec.json": "03b04bd58a2235c896b3357c5df06b617cf107caf141df45559feae032b8e061",
+    "survey/gate_architecture_review.md": "f819166ff9d1b6ec79664f623ba9b4363674dcd9e5d06b3ba37e84d3437abcac"
+  }
+}

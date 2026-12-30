@@ -1,0 +1,21 @@
+{
+  "schema_version": "4.2",
+  "survey_title_en": "Source-Only Checkpoint Selection and Shared-Basin Weight Averaging in Domain Generalization",
+  "survey_title_zh": "域泛化中的无目标源域检查点选择与共享吸引盆权重平均系统综述",
+  "primary_axis": {
+    "axis_id": "primary_paradigm",
+    "title_en": "Primary Methodological Paradigm",
+    "title_zh": "核心方法论范式",
+    "root_id": "ROOT",
+    "nodes": [
+      {"id": "ROOT", "parent_id": "", "title_en": "Included Corpus", "title_zh": "全部纳入文献"},
+      {"id": "B01", "parent_id": "ROOT", "title_en": "Zero-Target Post-Training Mechanisms", "title_zh": "零目标域训练后选模与集成机制"},
+      {"id": "L01", "parent_id": "B01", "route_key": "shared_basin_weight_averaging", "title_en": "Shared-Basin Weight Averaging", "title_zh": "共享吸引盆权重平均"},
+      {"id": "L02", "parent_id": "B01", "route_key": "source_only_checkpoint_selection", "title_en": "Source-Only Checkpoint Selection", "title_zh": "无目标源域检查点选择"}
+    ]
+  },
+  "orthogonal_axes": {
+    "comparison_regime": ["comparable", "partially_comparable", "not_comparable"],
+    "evidence_tier": ["strong_high", "strong_moderate", "strong_low", "partial_evidence"]
+  }
+}

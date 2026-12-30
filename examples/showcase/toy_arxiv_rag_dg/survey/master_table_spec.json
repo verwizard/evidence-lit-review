@@ -1,0 +1,44 @@
+{
+  "schema_version": "4.2",
+  "table_title_en": "Comprehensive Multi-Axis Comparison of All Included Studies",
+  "table_title_zh": "纳入研究多维正交分类与方法对比总表",
+  "label": "tab:survey_master_comparison",
+  "columns": [
+    {
+      "key": "study_ref",
+      "header_en": "Study",
+      "header_zh": "研究文献",
+      "width_textwidth": 0.14
+    },
+    {
+      "key": "primary_leaf",
+      "header_en": "Taxonomy Leaf",
+      "header_zh": "主分类叶节点",
+      "width_textwidth": 0.13
+    },
+    {
+      "key": "paradigm_era",
+      "header_en": "Year & Type",
+      "header_zh": "年份与类型",
+      "width_textwidth": 0.11
+    },
+    {
+      "key": "core_operator",
+      "header_en": "Core Mechanism",
+      "header_zh": "核心机制与算子",
+      "width_textwidth": 0.18
+    },
+    {
+      "key": "evaluation_regime",
+      "header_en": "Evaluation Setup",
+      "header_zh": "评测数据集与协议",
+      "width_textwidth": 0.14
+    },
+    {
+      "key": "key_limitation_tag",
+      "header_en": "Structural Boundary",
+      "header_zh": "关键局限与边界",
+      "width_textwidth": 0.16
+    }
+  ]
+}

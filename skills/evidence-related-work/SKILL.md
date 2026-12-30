@@ -4,7 +4,7 @@ description: "Compiles CARS-structured Related Work and thesis literature status
 license: MIT
 compatibility: "Requires Python >= 3.8 (100% stdlib-only core, zero mandatory third-party packages) and a verified v3.x evidence-lit-review project directory; optionally uses local Pandoc for OMML/three-line-table Word export and pdflatex/bibtex for sandbox compilation checks."
 metadata:
-  version: "4.1.0"
+  version: "4.2.0"
   author: "overwizard ma (@verwizard)"
   short-description: "CARS positioning, anti-strawman scanning, and dual-genre Related Work compiler"
 ---

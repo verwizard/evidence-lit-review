@@ -1,0 +1,61 @@
+{
+  "schema_version": "4.2",
+  "macros": [
+    {
+      "macro_name": "\\NodeDensity",
+      "latex_expansion": "\\rho",
+      "semantic_meaning": "Taxonomy node coverage density over included studies",
+      "domain_unit": "[0, 1]",
+      "introduced_in_section": 1
+    },
+    {
+      "macro_name": "\\RankCorr",
+      "latex_expansion": "\\rho_{\\mathrm{rank}}",
+      "semantic_meaning": "Validation-to-OOD Spearman rank correlation",
+      "domain_unit": "[-1, 1]",
+      "introduced_in_section": 2
+    },
+    {
+      "macro_name": "\\CalErr",
+      "latex_expansion": "\\mathrm{ECE}",
+      "semantic_meaning": "Expected calibration error on unseen target domains",
+      "domain_unit": "%",
+      "introduced_in_section": 2
+    }
+  ],
+  "paper_symbol_mappings": [
+    {
+      "record_id": "R03",
+      "source_symbol": "Spearman rho",
+      "unified_macro": "\\RankCorr",
+      "note": "VA+TCV validation-to-test rank correlation"
+    },
+    {
+      "record_id": "R04",
+      "source_symbol": "CwECE / ECE",
+      "unified_macro": "\\CalErr",
+      "note": "Soft-binned calibration error audited on DomainBed"
+    }
+  ],
+  "acronyms": [
+    {
+      "short": "OOD",
+      "full_en": "out-of-distribution",
+      "full_zh": "分布外",
+      "introduced_in_section": 1
+    },
+    {
+      "short": "ECE",
+      "full_en": "expected calibration error",
+      "full_zh": "期望校准误差",
+      "introduced_in_section": 2
+    }
+  ],
+  "forbidden_raw_patterns": [
+    {
+      "pattern": "\\\\mathrm\\{ECE_raw\\}",
+      "replacement_macro": "\\CalErr",
+      "reason": "Use unified macro \\CalErr instead of raw ECE_raw"
+    }
+  ]
+}

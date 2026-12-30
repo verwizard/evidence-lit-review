@@ -152,12 +152,19 @@ python "<skill_dir>/scripts/upsert_records.py" "<project_dir>" \
 - Upserts JSON objects, arrays, `{"rows": [...]}` wrappers, or JSONL lines into any of the 10 `v3.0` CSV tables by canonical primary key, preserving untouched columns during partial-patch updates.
 - Rejects typos in column names by default, validates controlled-vocabulary enums (`--strict-enums` fails on invalid values), and writes canonical UTF-8-BOM (`utf-8-sig`) CSV cleanly on Windows/macOS/Linux.
 
-## 9. Map-Reduce batch planner, merger & cross-batch drift auditor (`plan_extract_batches.py`)
+## 9. Map-Reduce batch planner, Layer-3 API runner, merger & drift auditor (`plan_extract_batches.py`)
 
 ```bash
 # Map: stratify >=10 kept papers into balanced 3-5 paper briefs + backend-agnostic batch_plan.json
 python "<skill_dir>/scripts/plan_extract_batches.py" "<project_dir>" \
   --plan [--batch-size 4] [--routes "route-1,route-2"] [--unextracted-only] [--output-dir "<batches_dir>"]
+
+# Optional Layer-3 API extraction: batch_size=1 single-paper clean context + SQLite crash-resume cache
+python "<skill_dir>/scripts/plan_extract_batches.py" "<project_dir>" \
+  --run-api [--provider auto|openai|gemini|anthropic] [--model "<model_id>"] \
+  [--base-url "<endpoint>"] [--api-key-env OPENAI_API_KEY] [--concurrency 4] \
+  [--max-papers 0] [--dry-run-cost] [--max-chars-per-paper 48000] [--timeout 90] \
+  [--cache-db "<sqlite_path>"] [--strict-enums]
 
 # Reduce: upsert _batches/batch_*_evidence.json into evidence_table.csv + run 5 cross-batch drift checks
 python "<skill_dir>/scripts/plan_extract_batches.py" "<project_dir>" \
@@ -167,7 +174,8 @@ python "<skill_dir>/scripts/plan_extract_batches.py" "<project_dir>" \
 python "<skill_dir>/scripts/plan_extract_batches.py" "<project_dir>" --audit-only
 ```
 
-- Stratifies targets by `(document_type, year)` and emits `_batches/batch_plan.json` (backend-agnostic task descriptor compatible with host subagents, single-agent loops, and future external API runners) plus per-batch `_batches/batch_NN_brief.md` files.
+- Stratifies targets by `(document_type, year)` and emits `_batches/batch_plan.json` (backend-agnostic task descriptor compatible with host subagents, single-agent loops, and the optional Layer-3 `--run-api` driver) plus per-batch `_batches/batch_NN_brief.md` files.
+- `--run-api` executes 100% stdlib single-paper isolated (`batch_size=1`) HTTP extraction across OpenAI-compatible, Gemini native, or Anthropic native endpoints with content-addressed SQLite checkpointing (`_batches/api_cache.sqlite3`), `--dry-run-cost` token preflight, `--max-papers` circuit breaking, and inline 21-column enum + 4-tier numeric grounding self-repair (`_batches/api_ledger.json`).
 - `--merge` / `--audit-only` writes `_batches/batch_drift_report.json` flagging missing extractions, route vocabulary drift or near-duplicates (`SequenceMatcher >= 0.78`), cross-batch `methodological_quality` skew (`100%` vs `0%` `high`), late-batch analytical depth fatigue (`<50%` of project median), and `strong` locators referencing truncated sections in `<record_id>.md`.
 
 ## 10. Deterministic numeric grounding verifier (`verify_numeric_grounding.py`)

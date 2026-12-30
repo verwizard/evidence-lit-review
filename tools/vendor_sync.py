@@ -22,6 +22,8 @@ VENDOR_FILES = (
     "numeric_grounding.py",
     "scholarly_api.py",
     "gate_lock.py",
+    "docx_ooxml.py",
+    "llm_batch_runner.py",
 )
 
 

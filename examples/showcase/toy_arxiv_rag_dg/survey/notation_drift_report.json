@@ -1,0 +1,16 @@
+{
+  "status": "pass",
+  "summary": {
+    "macros_registered": 3,
+    "paper_mappings_registered": 2,
+    "acronyms_registered": 2,
+    "forbidden_patterns_registered": 1,
+    "drift_findings_count": 0,
+    "errors": 0,
+    "warnings": 0
+  },
+  "drift_findings": [],
+  "errors": [],
+  "warnings": [],
+  "project_dir": "D:\\研究生\\AI素养\\Skills\\skill-lit-review2（文献综述）\\test\\lit-review-v2\\evidence-research-skills\\examples\\showcase\\toy_arxiv_rag_dg"
+}

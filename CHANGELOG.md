@@ -4,6 +4,26 @@ All notable changes to `evidence-research-skills` (evolved from `evidence-lit-re
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.2.0] - 2026-12-27
+
+### Added
+- **Layer-3 single-paper isolated (`batch_size=1`) HTTP API batch runner (`packages/evidence_core/llm_batch_runner.py` + `skills/evidence-lit-review/scripts/plan_extract_batches.py --run-api`)**:
+  - 100% Python stdlib concurrent extraction driver (`urllib.request` + `concurrent.futures` + `sqlite3`, zero third-party SDKs and zero hardcoded model whitelist) supporting OpenAI-compatible `/chat/completions` (OpenAI, DeepSeek, Qwen/DashScope, SiliconFlow, OpenRouter, campus `vLLM`/`Ollama`/`SGLang`), native Gemini `generateContent`, and native Anthropic `/messages` with automatic `NO_PROXY` loopback bypass.
+  - Enforces strict `batch_size=1` per-paper isolated clean context with a byte-stable system prefix (maximizing provider KV prefix caching and eliminating cross-paper homogeneous-key attention competition), content-addressed SQLite crash-resume checkpointing (`_batches/api_cache.sqlite3`), `--dry-run-cost` preflight estimation, `--max-papers` circuit breaking, `HTTP 429 Retry-After` backoff, and inline 21-column enum + 4-tier `numeric_grounding` validation with at most 1 deterministic self-repair retry (`_batches/api_ledger.json`).
+- **Fourth core skill `skills/evidence-survey-architect` (Direction B — High-Density Survey & Cross-Page `longtable` Compiler, completing the 4-skill `ADR-01` matrix)**:
+  - `scripts/init_survey.py`: Read-only `v3.x` upstream bus check seeding a 2-level primary taxonomy DAG and 100%-coverage `survey/paper_taxonomy_map.csv` from `evidence_matrix_by_route.csv` alongside `survey_metadata.json`, `notation_registry.json`, and `master_table_spec.json`.
+  - `scripts/check_taxonomy_coverage.py`: `TaxoAdapt`-style multi-axis orthogonal taxonomy DAG verifier computing node densities $\rho(n)$ and unmapped residuals $\tilde{\rho}$, blocking cycles, unmapped `keep` studies, duplicate primary assignments, empty leaves, and non-keep orphans.
+  - `scripts/check_notation_drift.py`: `MetaWriter`-style Discourse State Ledger compiling `survey/notation.tex` (`--emit-tex`) and scanning `.tex`/`.md` drafts (`--scan-drafts`) for missing header inclusion, inline macro redefinitions, forbidden raw ad-hoc symbols, and use-before-definition drift.
+  - `scripts/gate.py`: Unified single-pause SHA-256 HITL architecture lock (`survey_architecture`) binding all 10 upstream CSVs plus `taxonomy_dag.json`, `paper_taxonomy_map.csv`, `notation_registry.json`, `notation.tex`, `master_table_spec.json`, and `gate_architecture_review.md`.
+  - `scripts/compile_master_table.py`: Data-typesetting decoupled cross-page LaTeX `longtable` (`survey/master_comparison_table.tex`) and Chinese summary table (`survey/master_comparison_table_zh.md`) + zero-orphan `survey/survey.bib` compiler with atomic 3-pass sandbox `pdflatex`/`xelatex` + `bibtex` trial compilation (`--compile-check`, preserving existing `.tex` on failure and blocking undefined citations or `Overfull \hbox > 10pt`).
+  - `scripts/survey_lint.py` & shared `packages/evidence_core/docx_ooxml.py`: Five-layer deterministic survey verifier (`--mode auto|latex-survey|zh-survey|both`, `--export-docx`, `--verify-xml`, `--strict`, `--blind-audit`) enforcing 100% `keep`-study taxonomy/table/prose/BibTeX closure, notation zero-drift, anti-laundry-list synthesis, 4-tier numeric grounding, and `GB/T 7714—2025` OOXML Word compliance.
+- **Four-stage `tools/audit_gate.py` & Public Regression Benchmark v1.0 (`tools/run_benchmark.py` + `docs/BENCHMARK_V1.md`)**: Extended `--target` to `all|lit|exp|rw|survey` with 4-way SHA-256 continuity checks (`lit <-> exp <-> rw <-> survey`), upgraded `examples/showcase/toy_arxiv_rag_dg/` (`< 150 KB`) to all 4 stages, and added a `$0` reproducible benchmark covering 4-stage golden audit, 12 adversarial mutation traps, and a 100-paper local `http.server` `batch_size=1` crash-resume stress test.
+
+### Fixed
+- **Trailing table truncation in CARS Move-3 subsection checks (`skills/evidence-related-work/scripts/related_work_lint.py`)**: Added `_strip_trailing_tables()` so subsections followed by comparative Markdown or LaTeX tables still inspect the closing prose sentence for Move-3 contrastive wedges.
+- **Narrow-column `longtable` cell wrapping (`skills/evidence-survey-architect/scripts/compile_master_table.py`)**: Added `\hspace{0pt}` to `p{...}` column specs plus CamelCase discretionary hyphens (`\-`) and `\_\allowbreak{}` break points so compound venue/metric tokens (such as `MetroAeroSpace` or `S_pose`) wrap cleanly with zero `Overfull \hbox > 10pt`.
+- **Elsevier PDF colon-decimal indexing & Markdown math thousands separators (`packages/evidence_core/numeric_grounding.py`)**: Indexed source-side Elsevier/TeX math-font PDF decimal artifacts (e.g., `1:81 ± 2:45` → `1.81`, `2.45`) and normalized LaTeX math thousands separators (`$6{,}740$` → `6,740`) in Markdown candidate extraction.
+
 ## [4.1.0] - 2026-12-26
 
 ### Added

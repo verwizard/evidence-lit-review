@@ -85,6 +85,23 @@ SKILL_SPECS = {
             "references/dual-genre-gbt2025.md",
         ),
     },
+    "evidence-survey-architect": {
+        "display_name": "Evidence Survey Architect",
+        "cli_doc": "references/master-longtable-spec.md",
+        "scripts": (
+            "scripts/init_survey.py",
+            "scripts/check_taxonomy_coverage.py",
+            "scripts/check_notation_drift.py",
+            "scripts/gate.py",
+            "scripts/compile_master_table.py",
+            "scripts/survey_lint.py",
+        ),
+        "references": (
+            "references/taxonomy-dag-guide.md",
+            "references/notation-dsl-spec.md",
+            "references/master-longtable-spec.md",
+        ),
+    },
 }
 
 
@@ -134,13 +151,23 @@ class RepoContractTests(unittest.TestCase):
         self.assertTrue(set(ap.keys()).issubset(AP_ALLOWED_TOP_KEYS))
         self.assertEqual(
             ap["skills"],
-            ["skills/evidence-lit-review", "skills/evidence-exp-architect", "skills/evidence-related-work"],
+            [
+                "skills/evidence-lit-review",
+                "skills/evidence-exp-architect",
+                "skills/evidence-related-work",
+                "skills/evidence-survey-architect",
+            ],
         )
 
         mp = json.loads((REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
         self.assertEqual(
             mp["plugins"][0]["skills"],
-            ["./skills/evidence-lit-review", "./skills/evidence-exp-architect", "./skills/evidence-related-work"],
+            [
+                "./skills/evidence-lit-review",
+                "./skills/evidence-exp-architect",
+                "./skills/evidence-related-work",
+                "./skills/evidence-survey-architect",
+            ],
         )
 
     def test_governance_files_agents_budget_and_ten_adrs_present(self) -> None:
@@ -191,7 +218,7 @@ class RepoContractTests(unittest.TestCase):
                 self.assertIn(f"({rf})", raw_md, f"{sname}/SKILL.md missing link to {rf}")
                 rpath = sdir / rf
                 self.assertTrue(rpath.is_file())
-                if sname in {"evidence-exp-architect", "evidence-related-work"}:
+                if sname in {"evidence-exp-architect", "evidence-related-work", "evidence-survey-architect"}:
                     r_lines = rpath.read_text(encoding="utf-8").splitlines()
                     self.assertLessEqual(len(r_lines), 300, f"{rf} exceeds 300 lines")
                     self.assertIn("Table of Contents", "\n".join(r_lines[:15]), f"{rf} missing top Table of Contents")
@@ -327,7 +354,12 @@ class RepoContractTests(unittest.TestCase):
         self.assertEqual(rep["summary"]["total_warnings"], 0)
         self.assertEqual(
             rep["summary"]["stages_audited"],
-            ["evidence-lit-review", "evidence-exp-architect", "evidence-related-work"],
+            [
+                "evidence-lit-review",
+                "evidence-exp-architect",
+                "evidence-related-work",
+                "evidence-survey-architect",
+            ],
         )
         self.assertEqual(rep["summary"]["cross_stage_hash_drifts"], [])
 

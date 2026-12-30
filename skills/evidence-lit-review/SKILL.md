@@ -4,7 +4,7 @@ description: "Builds targeted, evidence-traceable literature reviews (定向证�
 license: MIT
 compatibility: "Requires Python >= 3.8 (stdlib-only, zero mandatory third-party packages; optional local pypdf/pymupdf for PDFs) for atomic CSV/JSON I/O, OpenAlex/arXiv/Crossref/S2 search, snowballing, co-citation, sentinel recall, dual-tier full-text extraction, Map-Reduce batching, GB/T 7714 and BibTeX sync, CNKI/CSTR citation and numeric checks, status/doctor diagnostics, and blind-audit lint."
 metadata:
-  version: "4.1.0"
+  version: "4.2.0"
   author: "overwizard ma (@verwizard)"
   short-description: "Evidence-traceable targeted literature reviews"
 ---

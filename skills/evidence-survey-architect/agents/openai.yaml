@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evidence Survey Architect"
+  short_description: "Multi-axis taxonomy DAG, notation ledger, and cross-page Survey longtable compiler"
+  default_prompt: "Use $evidence-survey-architect on my verified evidence-lit-review project directory to build a 100%-coverage multi-axis taxonomy DAG, lock a unified notation.tex macro ledger at the survey_architecture gate, and compile cross-page LaTeX longtables plus dual-genre Survey drafts."

@@ -95,6 +95,10 @@ SOURCE_NUM_RE = re.compile(
     r"(?P<unit>\s*(?:%|k(?![A-Za-z0-9])|K(?![A-Za-z0-9])|M(?![A-Za-z0-9])|B(?![A-Za-z0-9])|万|千))?"
 )
 GLUED_PCT_RE = re.compile(r"(?<=[A-Za-z])(?P<num>\d+(?:\.\d+)?)\s*%")
+# Elsevier / TeX math-font PDF extraction occasionally maps decimal '.' to ':' (e.g., "1:81 \x05 2:45")
+ELSEVIER_COLON_DEC_RE = re.compile(
+    r"(?<![A-Za-z0-9:.])(\d{1,3}):(\d{2,4})(?=\s*(?:\x05|±|\+/-|\+|\s|%|\)|,|;|$))"
+)
 
 DELTA_CUE_RE = re.compile(
     r"[+±]|\b(?:pt|pts|pp|gain|gains|drop|drops|increase|increased|decrease|decreased|improve|improved|"
@@ -236,6 +240,13 @@ def extract_numbers_from_raw_block(text: str) -> list[float]:
             continue
         if math.isfinite(gval):
             nums.append(gval)
+    for cm in ELSEVIER_COLON_DEC_RE.finditer(text or ""):
+        try:
+            cval = float(f"{cm.group(1)}.{cm.group(2)}")
+        except ValueError:
+            continue
+        if math.isfinite(cval):
+            nums.append(cval)
     return nums
 
 
@@ -348,6 +359,7 @@ def mask_non_metric_noise(text: str) -> str:
 def extract_candidate_numbers(text: str) -> list[CandidateNumber]:
     if not text or not text.strip():
         return []
+    text = re.sub(r"(?<=\d)\{,\}(?=\d)", ",", text)
     masked = mask_non_metric_noise(text)
     candidates: list[CandidateNumber] = []
 

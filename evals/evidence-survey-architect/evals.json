@@ -1,0 +1,58 @@
+{
+  "skill_name": "evidence-survey-architect",
+  "version": "4.2.0",
+  "trigger_evals": [
+    {"id": "T01", "lang": "en", "category": "positive", "should_trigger": true, "query": "Use $evidence-survey-architect on our verified evidence-lit-review project to construct a multi-axis taxonomy DAG, lock notation.tex, and compile a cross-page LaTeX longtable survey."},
+    {"id": "T02", "lang": "en", "category": "positive", "should_trigger": true, "query": "Compile a comprehensive Survey article from our 60-study verified evidence bus with 100% mutually-exclusive taxonomy leaf coverage and unified math macros."},
+    {"id": "T03", "lang": "en", "category": "positive", "should_trigger": true, "query": "Generate notation.tex from notation_registry.json and scan survey.tex for symbol homographs, inline macro redefinitions, and use-before-definition drift."},
+    {"id": "T04", "lang": "en", "category": "positive", "should_trigger": true, "query": "Deterministically compile a cross-page LaTeX longtable covering all kept studies in paper_taxonomy_map.csv with continuation headers and sandbox Overfull hbox checking."},
+    {"id": "T05", "lang": "en", "category": "positive", "should_trigger": true, "query": "Check node densities rho(n) and unmapped residuals across our two-level primary survey taxonomy and orthogonal evaluation dimensions."},
+    {"id": "T06", "lang": "zh", "category": "positive", "should_trigger": true, "query": "使用 $evidence-survey-architect 基于已核验的综述目录构建多维正交分类树、统一数学符号表 notation.tex，并编译跨页 LaTeX longtable 与中文系统综述章节。"},
+    {"id": "T07", "lang": "zh", "category": "positive", "should_trigger": true, "query": "把我们已通过校验的 50 篇文献证据库编排成顶刊级长篇 Survey，要求主分类轴 100% 无孤儿覆盖全部纳入文献并附总览对比长表。"},
+    {"id": "T08", "lang": "zh", "category": "positive", "should_trigger": true, "query": "检查我的博士学位论文综述长章是否存在跨节同符号异义漂移、缩略语未定义先使用，并导出含三线表和原生公式的 GB/T 7714-2025 Word 文档。"},
+    {"id": "T09", "lang": "zh", "category": "positive", "should_trigger": true, "query": "不要让大模型手写复杂的百行 LaTeX 对比表，用确定性脚本从 paper_taxonomy_map.csv 和 evidence_table.csv 编译带续表头的 longtable。"},
+    {"id": "T10", "lang": "zh", "category": "positive", "should_trigger": true, "query": "准备 survey_architecture 门禁审阅单，同时展示分类树各叶节点密度、全局符号宏账本与主对比表列契约供我拍板。"},
+    {"id": "T11", "lang": "en", "category": "negative", "should_trigger": false, "query": "Search OpenAlex and arXiv from scratch for 30 papers on vision-language-action robotics."},
+    {"id": "T12", "lang": "en", "category": "negative", "should_trigger": false, "query": "Design a 48-hour minimum viable experiment preregistration and run ClaimNov dual-window anti-scoop checks."},
+    {"id": "T13", "lang": "en", "category": "negative", "should_trigger": false, "query": "Write a short 1.5-page Swales CARS Related Work section contrasting prior baselines specifically against our proposed H01 algorithm."},
+    {"id": "T14", "lang": "en", "category": "negative", "should_trigger": false, "query": "Optimize a PyTorch DistributedDataParallel training script across 4 GPUs."},
+    {"id": "T15", "lang": "en", "category": "negative", "should_trigger": false, "query": "Draft an email requesting access to a private benchmark dataset."},
+    {"id": "T16", "lang": "zh", "category": "negative", "should_trigger": false, "query": "从零开始帮我在知网、arXiv 和 OpenAlex 检索并初筛 40 篇文献。"},
+    {"id": "T17", "lang": "zh", "category": "negative", "should_trigger": false, "query": "基于文献空白帮我设计 4 个正交实验假设、跑防撞车检索并制定 48 小时止损探针。"},
+    {"id": "T18", "lang": "zh", "category": "negative", "should_trigger": false, "query": "桥接我已锁定的 exp_plan H01 方法，写一段两页以内紧扣本文创新点对比楔子的小论文 Related Work。"},
+    {"id": "T19", "lang": "zh", "category": "negative", "should_trigger": false, "query": "帮我排查 Windows PowerShell 下的 Python 虚拟环境路径冲突。"},
+    {"id": "T20", "lang": "zh", "category": "negative", "should_trigger": false, "query": "将这段 Python 代码重构成 Rust 实现。"},
+    {"id": "T21", "lang": "en", "category": "boundary", "should_trigger": true, "query": "Our verified review folder has 24 papers; instead of pitching our own method, we want a standalone field-wide Survey paper with a 24-row cross-page LaTeX longtable and unified SE(3) notation."},
+    {"id": "T22", "lang": "en", "category": "boundary", "should_trigger": true, "query": "Audit our survey/ folder in read-only blind-audit mode to confirm zero unmapped keep studies, zero notation drift, and 100% grounded metrics."},
+    {"id": "T23", "lang": "en", "category": "boundary", "should_trigger": true, "query": "Harmonize inconsistent pose-score symbols (E_pose^*, S_pose, S_P) across 18 spacecraft papers into one locked notation.tex header."},
+    {"id": "T24", "lang": "en", "category": "boundary", "should_trigger": false, "query": "Run batch_size=1 external HTTP API extraction on unextracted full-text caches to populate evidence_table.csv before any synthesis exists."},
+    {"id": "T25", "lang": "en", "category": "boundary", "should_trigger": false, "query": "Compute a Cochrane forest plot and I-squared heterogeneity statistic across randomized clinical trials."},
+    {"id": "T26", "lang": "zh", "category": "boundary", "should_trigger": true, "query": "我们不写自己新方法的对比，而是想把这 24 篇已核验文献整理成一篇独立投稿的全领域综述论文，包含分层分类 DAG、统一公式符号和全文献总表。"},
+    {"id": "T27", "lang": "zh", "category": "boundary", "should_trigger": true, "query": "请检查 paper_taxonomy_map.csv 是否把每一篇 keep 文献都唯一映射到了叶节点，且没有任何排除文献混入。"},
+    {"id": "T28", "lang": "zh", "category": "boundary", "should_trigger": true, "query": "用沙箱 XeLaTeX 试编译我们的跨页总表 master_comparison_table.tex，确保没有断引和超过 10pt 的溢边。"},
+    {"id": "T29", "lang": "zh", "category": "boundary", "should_trigger": false, "query": "直接帮我篡改上游 evidence_table.csv 删掉两篇不好归类的文献，再生成分类树。"},
+    {"id": "T30", "lang": "zh", "category": "boundary", "should_trigger": false, "query": "帮我绑定磁盘上的主实验 JSON 运行日志生成本文方法的消融实验结果表。"}
+  ],
+  "execution_evals": [
+    {
+      "id": "E01",
+      "name": "hundred_percent_mutually_exclusive_taxonomy_dag",
+      "description": "check_taxonomy_coverage.py enforces acyclic rooted structure, orthogonal tag vocabularies, node densities rho(n), and 0 unmapped/duplicate/orphan records against upstream keep studies."
+    },
+    {
+      "id": "E02",
+      "name": "unified_notation_tex_and_zero_drift_scan",
+      "description": "check_notation_drift.py compiles deterministic notation.tex and catches missing header inclusion, inline macro redefinitions, forbidden raw ad-hoc symbols, and use-before-definition errors."
+    },
+    {
+      "id": "E03",
+      "name": "atomic_cross_page_longtable_and_zero_orphan_bib",
+      "description": "compile_master_table.py escapes LaTeX specials outside math spans, emits cross-page continuation headers, blocks retracted records, and preserves existing .tex on sandbox compile failure."
+    },
+    {
+      "id": "E04",
+      "name": "four_stage_cryptographic_continuity_and_survey_lint",
+      "description": "survey_lint.py and tools/audit_gate.py verify 100% keep-study prose/table closure, 4-tier numeric grounding, GB/T 7714-2025 OOXML .docx compliance, and 4-way lit<->exp<->rw<->survey SHA-256 locks."
+    }
+  ]
+}

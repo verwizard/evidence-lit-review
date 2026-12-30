@@ -37,8 +37,9 @@ For incremental updates, add `--unextracted-only` so already-extracted rows rema
 
 ### 3. Extract each batch (host-adaptive)
 
-- **Multi-subagent hosts (Antigravity, Claude Code, Codex)**: Launch one read-only worker per `batch_NN_brief.md` in parallel (or `--batch-size 1` per-paper clean context for dense quantitative tables to eliminate cross-paper attention competition). Each worker reads ONLY its assigned `_fulltext_cache/<record_id>.md` (plus `--show-section` / `.full.md` when needed) and writes a valid JSON array to `_batches/batch_NN_evidence.json`.
-- **Single-agent hosts (Cursor, standard CLI)**: Process one `batch_NN_brief.md` at a time, writing `_batches/batch_NN_evidence.json` before moving to the next batch.
+- **Multi-subagent hosts (Antigravity, Claude Code, Codex — zero API key)**: Launch one read-only worker per `batch_NN_brief.md` in parallel (or `--batch-size 1` per-paper clean context for dense quantitative tables to eliminate cross-paper attention competition). Each worker reads ONLY its assigned `_fulltext_cache/<record_id>.md` (plus `--show-section` / `.full.md` when needed) and writes a valid JSON array to `_batches/batch_NN_evidence.json`.
+- **Single-agent hosts (Cursor, standard CLI — zero API key)**: Process one `batch_NN_brief.md` at a time, writing `_batches/batch_NN_evidence.json` before moving to the next batch.
+- **Optional Layer-3 High-Throughput API Runner (`50–200+` papers)**: When an external or campus LLM endpoint is configured (`OPENAI_API_KEY` / `OPENAI_BASE_URL`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY`), preview cache hits and tokens first with `--run-api --dry-run-cost`, then run `plan_extract_batches.py "<project_dir>" --run-api --model "<model_id>" --concurrency 4 --strict-enums` (enforcing `batch_size=1` isolated context, SQLite crash-resume `_batches/api_cache.sqlite3`, and inline numeric-grounding verification).
 
 ### 4. Reduce: Upsert into `evidence_table.csv` and audit cross-batch drift
 

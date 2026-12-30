@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Blank-context read-only cross-skill deterministic auditor for evidence-research-skills (lit + exp + rw)."""
+"""Blank-context read-only cross-skill deterministic auditor for evidence-research-skills (lit + exp + rw + survey)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 LIT_LINT = REPO_ROOT / "skills" / "evidence-lit-review" / "scripts" / "review_lint.py"
 EXP_LINT = REPO_ROOT / "skills" / "evidence-exp-architect" / "scripts" / "exp_plan_lint.py"
 RW_LINT = REPO_ROOT / "skills" / "evidence-related-work" / "scripts" / "related_work_lint.py"
+SURVEY_LINT = REPO_ROOT / "skills" / "evidence-survey-architect" / "scripts" / "survey_lint.py"
 
 
 def _run_json_linter(script: Path, project: Path, *, strict: bool) -> tuple[int, dict[str, object]]:
@@ -54,11 +55,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("project_dir", help="Target evidence research project directory")
     parser.add_argument(
         "--target",
-        choices=("all", "lit", "exp", "rw"),
+        choices=("all", "lit", "exp", "rw", "survey"),
         default="all",
         help="Which stage(s) to audit in read-only blank-context mode (default: all present stages)",
     )
-    parser.add_argument("--strict", action="store_true", help="Enforce strict disclosure, anti-strawman, and sync gates")
+    parser.add_argument("--strict", action="store_true", help="Enforce strict disclosure, anti-strawman, notation, and sync gates")
     parser.add_argument("--output", help="Optional path to write combined JSON audit report")
     args = parser.parse_args(argv)
 
@@ -94,26 +95,30 @@ def main(argv: list[str] | None = None) -> int:
         total_errors += int((rep_rw.get("summary") or {}).get("errors") or 0)
         total_warnings += int((rep_rw.get("summary") or {}).get("warnings") or 0)
 
-    # Cross-stage SHA-256 continuity checks across lit <-> exp <-> rw
+    has_survey_dir = (project / "survey").is_dir()
+    if args.target == "survey" or (args.target == "all" and has_survey_dir):
+        rc_sv, rep_sv = _run_json_linter(SURVEY_LINT, project, strict=args.strict)
+        stages["evidence-survey-architect"] = rep_sv
+        if rc_sv != 0 or rep_sv.get("status") != "pass":
+            overall_rc = 1
+        total_errors += int((rep_sv.get("summary") or {}).get("errors") or 0)
+        total_warnings += int((rep_sv.get("summary") or {}).get("warnings") or 0)
+
+    # Cross-stage SHA-256 continuity checks across lit <-> exp <-> rw <-> survey
     cross_stage_drifts: list[str] = []
     lit_hashes = (stages.get("evidence-lit-review") or {}).get("artifact_hashes") or {}
     exp_hashes = (stages.get("evidence-exp-architect") or {}).get("artifact_hashes") or {}
     exp_bound = (stages.get("evidence-exp-architect") or {}).get("upstream_bound_hashes") or {}
     rw_bound = (stages.get("evidence-related-work") or {}).get("upstream_bound_hashes") or {}
+    sv_bound = (stages.get("evidence-survey-architect") or {}).get("upstream_bound_hashes") or {}
 
-    if isinstance(lit_hashes, dict) and isinstance(exp_bound, dict):
-        for fname, l_sha in lit_hashes.items():
-            if fname in exp_bound and exp_bound[fname] != l_sha:
-                cross_stage_drifts.append(f"lit->exp:{fname}")
-                overall_rc = 1
-                total_errors += 1
-
-    if isinstance(lit_hashes, dict) and isinstance(rw_bound, dict):
-        for fname, l_sha in lit_hashes.items():
-            if fname in rw_bound and rw_bound[fname] != l_sha:
-                cross_stage_drifts.append(f"lit->rw:{fname}")
-                overall_rc = 1
-                total_errors += 1
+    for label, bound_map in (("lit->exp", exp_bound), ("lit->rw", rw_bound), ("lit->survey", sv_bound)):
+        if isinstance(lit_hashes, dict) and isinstance(bound_map, dict):
+            for fname, l_sha in lit_hashes.items():
+                if fname in bound_map and bound_map[fname] != l_sha:
+                    cross_stage_drifts.append(f"{label}:{fname}")
+                    overall_rc = 1
+                    total_errors += 1
 
     if isinstance(exp_hashes, dict) and isinstance(rw_bound, dict):
         for fname, e_sha in exp_hashes.items():
@@ -121,6 +126,25 @@ def main(argv: list[str] | None = None) -> int:
                 cross_stage_drifts.append(f"exp->rw:{fname}")
                 overall_rc = 1
                 total_errors += 1
+
+    # Pairwise consistency across all active downstream gate locks on shared upstream CSVs
+    downstream_bounds = [
+        ("exp", exp_bound),
+        ("rw", rw_bound),
+        ("survey", sv_bound),
+    ]
+    for i in range(len(downstream_bounds)):
+        for j in range(i + 1, len(downstream_bounds)):
+            n_a, b_a = downstream_bounds[i]
+            n_b, b_b = downstream_bounds[j]
+            if isinstance(b_a, dict) and isinstance(b_b, dict) and b_a and b_b:
+                for fname in set(b_a.keys()) & set(b_b.keys()):
+                    if "/" not in fname and b_a[fname] != b_b[fname]:
+                        drift_tag = f"{n_a}<->{n_b}:{fname}"
+                        if drift_tag not in cross_stage_drifts:
+                            cross_stage_drifts.append(drift_tag)
+                            overall_rc = 1
+                            total_errors += 1
 
     combined = {
         "project_dir": str(project),
